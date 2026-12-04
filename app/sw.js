@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v6';
+const VERSION = 'facet-v7';
 const SHELL = [
   './',
   'index.html',

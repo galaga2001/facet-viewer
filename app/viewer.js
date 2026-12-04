@@ -87,6 +87,12 @@ export class Viewer {
     });
     this.marks = [];
 
+    this._makeFloor(accent);
+    this._makeTriad();
+    this._makePlanes(accent);
+    this.look = 'grid';
+    this.onGrid = null;
+
     this.explodeT = 0;
     this.tween = null;
     this.shift = 0; // px the picture is moved up to clear a panel at the bottom
@@ -99,9 +105,271 @@ export class Viewer {
     this._bindPointer();
   }
 
-  setEdgeColor(hex) { this.edgeMat.color.set(hex); this.requestRender(); }
+  setEdgeColor(hex) { this.edgeColor = hex; if (this.look !== 'blueprint') this.edgeMat.color.set(hex); this.requestRender(); }
+  setGridColor(hex) { this.gridColor = hex; if (this.look !== 'blueprint') this.gridUniforms.uColor.value.set(hex); this.requestRender(); }
   setEdgesVisible(on) { this.edgesOn = on; for (const it of this.items.values()) if (it.edges) it.edges.visible = on && !it.ghost; this.requestRender(); }
-  setColor(id, hex) { const it = this.items.get(id); if (it) { it.material.color.set(hex); this.requestRender(); } }
+  setColor(id, hex) {
+    const it = this.items.get(id);
+    if (!it) return;
+    it.baseColor = hex;
+    if (this.look !== 'blueprint') it.material.color.set(hex);
+    this.requestRender();
+  }
+
+  // ---------- background: measured grid floor + soft shadow ----------
+  _makeFloor(accent) {
+    const r = this.renderer;
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.autoUpdate = false; // the light is fixed: redraw the shadow only when the model changes
+    this.sun = new THREE.DirectionalLight(0xffffff, 0.35);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    this.scene.add(this.sun, this.sun.target);
+
+    this.shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.2, depthWrite: false }));
+    this.shadowPlane.rotation.x = -Math.PI / 2;
+    this.shadowPlane.receiveShadow = true;
+    this.shadowPlane.renderOrder = -1;
+    this.shadowPlane.raycast = () => {};
+    this.scene.add(this.shadowPlane);
+
+    this.gridUniforms = {
+      uSpacing: { value: 0.001 },
+      uCenter: { value: new THREE.Vector2() },
+      uFade: { value: 1 },
+      uColor: { value: new THREE.Color(0x3b4a5a) },
+      uAxisX: { value: new THREE.Color(0xd6453d) },
+      uAxisZ: { value: new THREE.Color(accent) },
+      uOpacity: { value: 0.5 },
+    };
+    const grid = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+      uniforms: this.gridUniforms,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        varying vec3 vWorld;
+        void main() {
+          vec4 w = modelMatrix * vec4(position, 1.0);
+          vWorld = w.xyz;
+          gl_Position = projectionMatrix * viewMatrix * w;
+        }`,
+      fragmentShader: `
+        uniform float uSpacing; uniform vec2 uCenter; uniform float uFade;
+        uniform vec3 uColor; uniform vec3 uAxisX; uniform vec3 uAxisZ; uniform float uOpacity;
+        varying vec3 vWorld;
+        float lines(vec2 p, float s) {
+          vec2 c = p / s;
+          vec2 g = abs(fract(c - 0.5) - 0.5) / fwidth(c);
+          return 1.0 - min(min(g.x, g.y), 1.0);
+        }
+        void main() {
+          vec2 p = vWorld.xz;
+          float density = max(fwidth(p.x), fwidth(p.y)) / uSpacing;
+          float minor = lines(p, uSpacing) * (1.0 - smoothstep(0.12, 0.45, density));
+          float major = lines(p, uSpacing * 10.0);
+          float ax = 1.0 - min(abs(p.y) / fwidth(p.y) / 1.5, 1.0); // X axis runs along z = 0
+          float az = 1.0 - min(abs(p.x) / fwidth(p.x) / 1.5, 1.0); // Z axis runs along x = 0
+          float a = max(minor * 0.28, major * 0.6);
+          vec3 col = uColor;
+          if (ax > 0.01) { col = mix(col, uAxisX, ax); a = max(a, ax * 0.9); }
+          if (az > 0.01) { col = mix(col, uAxisZ, az); a = max(a, az * 0.9); }
+          float d = length(p - uCenter) / uFade;
+          a *= 1.0 - smoothstep(0.45, 1.0, d);
+          if (a < 0.003) discard;
+          gl_FragColor = vec4(col, a * uOpacity);
+        }`,
+    }));
+    grid.rotation.x = -Math.PI / 2;
+    grid.renderOrder = -2;
+    grid.raycast = () => {};
+    this.grid = grid;
+    this.scene.add(grid);
+    this.gridSpacing = 0;
+  }
+
+  _layoutFloor() {
+    const box = this.box(null, true);
+    if (box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3());
+    const ctr = box.getCenter(new THREE.Vector3());
+    const L = Math.max(size.x, size.y, size.z, 1e-4);
+    const y = box.min.y - L * 0.004;
+    this.grid.position.set(ctr.x, y, ctr.z);
+    this.grid.scale.set(L * 60, L * 60, 1);
+    this.gridUniforms.uCenter.value.set(ctr.x, ctr.z);
+    this.gridUniforms.uFade.value = L * 3.2;
+    this.shadowPlane.position.set(ctr.x, y + L * 0.0005, ctr.z);
+    this.shadowPlane.scale.set(L * 6, L * 6, 1);
+    // light from above and a little in front, so the shadow sits just behind the model
+    this.sun.position.set(ctr.x + L * 0.25, y + L * 4, ctr.z + L * 0.6);
+    this.sun.target.position.set(ctr.x, y, ctr.z);
+    this.sun.target.updateMatrixWorld();
+    const cam = this.sun.shadow.camera;
+    const half = L * 1.4;
+    cam.left = -half; cam.right = half; cam.top = half; cam.bottom = -half;
+    cam.near = L * 0.5; cam.far = L * 8;
+    cam.updateProjectionMatrix();
+    this.sun.shadow.bias = -L * 0.0002;
+    this._shadowDirty();
+  }
+
+  _shadowDirty() { this.renderer.shadowMap.needsUpdate = true; this.requestRender(); }
+
+  _updateGrid() {
+    if (!this.grid.visible) return;
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    const perPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / (this.el.clientHeight || 1);
+    const s = Math.pow(10, Math.ceil(Math.log10(perPx * 9))); // minor squares at least ~9 px
+    if (s !== this.gridSpacing) {
+      this.gridSpacing = s;
+      this.gridUniforms.uSpacing.value = s;
+      if (this.onGrid) this.onGrid(s);
+    }
+  }
+
+  // look: 'grid' (floor + shadow), 'plain' (gradient only), 'blueprint' (drafting paper)
+  setLook(look) {
+    this.look = look;
+    const bp = look === 'blueprint';
+    this.grid.visible = look !== 'plain';
+    this.shadowPlane.visible = look === 'grid';
+    this.gridUniforms.uColor.value.set(bp ? 0xffffff : this.gridColor || 0x3b4a5a);
+    this.planeFill.color.set(bp ? 0xffffff : this.planeAccent);
+    this.planeEdge.color.set(bp ? 0xffffff : this.planeAccent);
+    this.gridUniforms.uOpacity.value = bp ? 0.55 : 0.5;
+    this.edgeMat.color.set(bp ? 0xffffff : this.edgeColor || 0x1b242d);
+    this.edgeMat.opacity = bp ? 0.85 : 0.55;
+    for (const it of this.items.values()) {
+      it.material.color.set(bp ? 0x2d5d96 : it.baseColor);
+      it.material.roughness = bp ? 0.8 : 0.52;
+    }
+    this.gridSpacing = 0;
+    this._shadowDirty();
+  }
+
+  // ---------- view cube with XYZ axes ----------
+  _makeTriad() {
+    this.triadScene = new THREE.Scene();
+    this.triadCam = new THREE.OrthographicCamera(-1.12, 1.12, 1.12, -1.12, 0.1, 10);
+    const face = (text) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const g = c.getContext('2d');
+      g.fillStyle = '#f3f5f8';
+      g.fillRect(0, 0, 128, 128);
+      g.strokeStyle = '#9aa6b4';
+      g.lineWidth = 6;
+      g.strokeRect(3, 3, 122, 122);
+      g.fillStyle = '#1b2a3a';
+      g.font = `600 ${text.length > 5 ? 24 : 28}px "IBM Plex Sans Condensed", "Arial Narrow", sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(text, 64, 66);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
+    };
+    // BoxGeometry face order: +x, -x, +y, -y, +z, -z
+    this.triadViews = ['right', 'left', 'top', 'bottom', 'front', 'back'];
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    this.triadCube = new THREE.Mesh(box, ['RIGHT', 'LEFT', 'TOP', 'BOTTOM', 'FRONT', 'BACK'].map(face));
+    this.triadCube.add(new THREE.LineSegments(new THREE.EdgesGeometry(box), new THREE.LineBasicMaterial({ color: 0x5b6878 })));
+    this.triadScene.add(this.triadCube);
+    const axis = (dir, color, label) => {
+      const pts = [new THREE.Vector3(...dir).multiplyScalar(0.5), new THREE.Vector3(...dir).multiplyScalar(0.86)];
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color, toneMapped: false }));
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const g = c.getContext('2d');
+      g.fillStyle = color;
+      g.font = '700 44px "IBM Plex Mono", monospace';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(label, 32, 34);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, toneMapped: false, depthTest: false }));
+      s.position.copy(new THREE.Vector3(...dir).multiplyScalar(0.98));
+      s.scale.setScalar(0.27);
+      this.triadScene.add(line, s);
+    };
+    axis([1, 0, 0], '#d6453d', 'X');
+    axis([0, 1, 0], '#2f9e5b', 'Y');
+    axis([0, 0, 1], '#2b59c3', 'Z');
+    this.triadRect = null;
+  }
+
+  // where the cube sits, in px relative to the canvas: { x, y, size }
+  setTriadRect(r) { this.triadRect = r; this.requestRender(); }
+
+  _renderTriad() {
+    const t = this.triadRect;
+    if (!t || !t.size) return;
+    const r = this.renderer;
+    this.triadCam.position.copy(this._dir()).multiplyScalar(4);
+    this.triadCam.up.copy(this.camera.up);
+    this.triadCam.lookAt(0, 0, 0);
+    const H = this.el.clientHeight;
+    r.autoClear = false;
+    r.setScissorTest(true);
+    r.setScissor(t.x, H - t.y - t.size, t.size, t.size);
+    r.setViewport(t.x, H - t.y - t.size, t.size, t.size);
+    r.clearDepth();
+    r.render(this.triadScene, this.triadCam);
+    r.setScissorTest(false);
+    r.setViewport(0, 0, this.el.clientWidth, H);
+    r.autoClear = true;
+  }
+
+  _triadPick(clientX, clientY) {
+    const t = this.triadRect;
+    if (!t) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const x = clientX - rect.left - t.x, y = clientY - rect.top - t.y;
+    if (x < 0 || y < 0 || x > t.size || y > t.size) return null;
+    this.raycaster.setFromCamera(new THREE.Vector2((x / t.size) * 2 - 1, -(y / t.size) * 2 + 1), this.triadCam);
+    const hit = this.raycaster.intersectObject(this.triadCube, false)[0];
+    return hit ? this.triadViews[hit.face.materialIndex] : 'inside';
+  }
+
+  // ---------- origin planes (Front, Top, Right) ----------
+  _makePlanes(accent) {
+    this.planes = new THREE.Group();
+    this.planeAccent = accent;
+    const fill = (this.planeFill = new THREE.MeshBasicMaterial({ color: accent, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false }));
+    const edge = (this.planeEdge = new THREE.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.55 }));
+    const g = new THREE.PlaneGeometry(1, 1);
+    const eg = new THREE.EdgesGeometry(g);
+    for (const rot of [[0, 0, 0], [-Math.PI / 2, 0, 0], [0, Math.PI / 2, 0]]) {
+      const m = new THREE.Mesh(g, fill);
+      m.rotation.set(...rot);
+      m.add(new THREE.LineSegments(eg, edge));
+      m.raycast = () => {};
+      this.planes.add(m);
+    }
+    const ax = (dir, color) => {
+      const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(...dir).multiplyScalar(0.18)]),
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+      l.renderOrder = 30;
+      this.planes.add(l);
+    };
+    ax([1, 0, 0], '#d6453d');
+    ax([0, 1, 0], '#2f9e5b');
+    ax([0, 0, 1], '#2b59c3');
+    this.planes.visible = false;
+    this.scene.add(this.planes);
+  }
+
+  setPlanesVisible(on) { this.planes.visible = on; this.requestRender(); }
+
+  _layoutPlanes() {
+    const box = this.box(null, true);
+    if (box.isEmpty()) return;
+    const m = Math.max(...box.min.toArray().map(Math.abs), ...box.max.toArray().map(Math.abs), 1e-4);
+    this.planes.scale.setScalar(m * 2.1);
+  }
 
   resize() {
     const w = this.el.clientWidth || 1, h = this.el.clientHeight || 1;
@@ -139,7 +407,9 @@ export class Viewer {
     if (this.tween) more = this._stepTween(t) || more;
     if (this.controls.update()) more = true;
     this._scaleMarks();
+    this._updateGrid();
     this.renderer.render(this.scene, this.camera);
+    this._renderTriad();
     if (this.onFrame) this.onFrame();
     if (more) this.requestRender();
   }
@@ -177,9 +447,10 @@ export class Viewer {
       tris += it.mesh.triangles;
       const material = new THREE.MeshStandardMaterial({
         color: new THREE.Color(it.color), metalness: 0.12, roughness: 0.52, side: THREE.DoubleSide,
-        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+        polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clipShadows: true,
       });
       const mesh = new THREE.Mesh(g.geometry, material);
+      mesh.castShadow = true;
       const a = it.matrix;
       mesh.matrixAutoUpdate = false;
       mesh.matrix.set(a[0], a[4], a[8], a[12], a[1], a[5], a[9], a[13], a[2], a[6], a[10], a[14], a[3], a[7], a[11], a[15]);
@@ -193,7 +464,7 @@ export class Viewer {
         mesh.add(edges);
       }
       this.root.add(mesh);
-      this.items.set(it.id, { mesh, edges, material, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), dir: new THREE.Vector3() });
+      this.items.set(it.id, { mesh, edges, material, baseColor: it.color, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), dir: new THREE.Vector3() });
     }
     this.root.updateMatrixWorld(true);
     const box = this.box();
@@ -209,6 +480,9 @@ export class Viewer {
     this.camera.updateProjectionMatrix();
     this.controls.minDistance = size / 500;
     this.controls.maxDistance = size * 40;
+    this._layoutFloor();
+    this._layoutPlanes();
+    if (this.look === 'blueprint') this.setLook(this.look);
     this.setView('iso', false);
     return { triangles: tris };
   }
@@ -235,6 +509,8 @@ export class Viewer {
     if (it.cap) it.cap.visible = !it.ghost;
     it.mesh.visible = !it.hidden;
     it.mesh.renderOrder = it.ghost ? 2 : it.selected ? 20 : 0;
+    it.mesh.castShadow = !it.ghost;
+    this._shadowDirty();
   }
 
   setSelected(ids) {
@@ -281,7 +557,7 @@ export class Viewer {
     }
     this.root.updateMatrixWorld(true);
     if (this.section) this.setSection(this.section);
-    this.requestRender();
+    this._layoutFloor();
   }
 
   // ---------- section ----------
@@ -300,7 +576,7 @@ export class Viewer {
       this.xrayMat.clippingPlanes = null;
       this.edgeMat.needsUpdate = this.xrayMat.needsUpdate = true;
       this.planeHelper.visible = false;
-      this.requestRender();
+      this._shadowDirty();
       return;
     }
     const first = !this.section;
@@ -336,7 +612,7 @@ export class Viewer {
     else if (ax === 1) { h.rotation.x = -Math.PI / 2; h.scale.set(size.x * 1.12, size.z * 1.12, 1); }
     else h.scale.set(size.x * 1.12, size.y * 1.12, 1);
     h.visible = true;
-    this.requestRender();
+    this._shadowDirty();
   }
 
   // ---------- camera ----------
@@ -526,6 +802,8 @@ export class Viewer {
       gesture = null;
       const moved = Math.hypot(e.clientX - g.x, e.clientY - g.y);
       if (g.multi || moved > 8 || performance.now() - g.t > 400) return;
+      const view = this._triadPick(e.clientX, e.clientY);
+      if (view) { if (view !== 'inside') this.setView(view); return; }
       const id = this.pick(e.clientX, e.clientY);
       const now = performance.now();
       const dbl = lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;

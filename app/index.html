@@ -26,6 +26,7 @@
     --select: #e39a0e;
     --edge: #26313c;
     --cut: #c8553d;
+    --grid-line: #3b4a5a;
     --shadow: 0 10px 30px rgba(22, 33, 44, 0.14), 0 2px 6px rgba(22, 33, 44, 0.08);
     --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
     --font-head: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
@@ -35,14 +36,14 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #1d242c; --bg-low: #0c1014; --panel: #161c22; --ink: #e5ebf1; --muted: #92a0ae; --line: #2b3440;
-      --accent: #7ea2ff; --accent-ink: #0c1422; --select: #f2b33d; --edge: #0a0d10;
+      --accent: #7ea2ff; --accent-ink: #0c1422; --select: #f2b33d; --edge: #0a0d10; --grid-line: #9fb0c2;
       --shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
       color-scheme: dark;
     }
   }
   :root[data-theme="dark"] {
     --bg: #1d242c; --bg-low: #0c1014; --panel: #161c22; --ink: #e5ebf1; --muted: #92a0ae; --line: #2b3440;
-    --accent: #7ea2ff; --accent-ink: #0c1422; --select: #f2b33d; --edge: #0a0d10;
+    --accent: #7ea2ff; --accent-ink: #0c1422; --select: #f2b33d; --edge: #0a0d10; --grid-line: #9fb0c2;
     --shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
     color-scheme: dark;
   }
@@ -164,9 +165,36 @@
   @media (max-width: 520px) { .bom .mat { display: none; } }
   #bomSheet .head-actions .btn { height: 34px; box-shadow: none; border: 1px solid var(--line); }
 
+  /* view cube corner: the cube is drawn by the 3D view into this box; grid size reads underneath */
+  :root { --triad: 84px; --triad-top: calc(62px + env(safe-area-inset-top, 0px)); }
+  :root[data-layout="split"] { --triad-top: calc(10px + env(safe-area-inset-top, 0px)); }
+  .triad-box {
+    position: absolute; z-index: 1; pointer-events: none;
+    top: var(--triad-top); right: max(10px, env(safe-area-inset-right, 0px)); width: var(--triad); height: var(--triad);
+  }
+  .grid-label {
+    position: absolute; z-index: 1; pointer-events: none; text-align: center;
+    top: calc(var(--triad-top) + var(--triad) + 2px); right: max(10px, env(safe-area-inset-right, 0px)); width: var(--triad);
+    font: 500 11px/1.2 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  :root[data-look="plain"] .grid-label { visibility: hidden; }
+  /* blueprint: drafting paper behind the model */
+  :root[data-look="blueprint"] #stage {
+    background-color: #123a6b;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, 0.07) 1px, transparent 1px),
+      radial-gradient(ellipse at 50% 40%, #1a4c86 0%, #0e2f57 100%);
+    background-size: 24px 24px, 24px 24px, 100% 100%;
+  }
+  :root[data-look="blueprint"] .grid-label { color: #cfe0f5; }
+  :root[data-look="blueprint"]:not([data-layout="split"]) .top .doc-kind,
+  :root[data-look="blueprint"]:not([data-layout="split"]) .top .doc-meta { color: #b7cbe3; }
+  :root[data-look="blueprint"]:not([data-layout="split"]) .top h1 { color: #ffffff; }
+
   .chip {
     position: absolute; z-index: 5;
-    top: calc(64px + env(safe-area-inset-top, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+    top: calc(var(--triad-top) + var(--triad) + 24px); right: max(16px, env(safe-area-inset-right, 0px));
     height: 34px; padding: 0 14px; border-radius: 999px; background: var(--ink); color: var(--bg);
     font-size: 13px; font-weight: 500; box-shadow: var(--shadow);
   }
@@ -315,7 +343,7 @@
   }
   :root[data-layout="stack"] .card { max-height: none; border-left: 1px solid var(--line); }
 
-  :root[data-layout="split"] .chip { top: calc(16px + env(safe-area-inset-top, 0px)); }
+  :root[data-layout="split"] .chip { top: calc(16px + env(safe-area-inset-top, 0px)); right: auto; left: calc(var(--pane-w) + 16px); }
   :root[data-layout="split"] .toast { left: calc(var(--pane-w) + (100% - var(--pane-w)) / 2); top: calc(16px + env(safe-area-inset-top, 0px)); }
   :root[data-layout="split"] #libSheet, :root[data-layout="split"] #bomSheet {
     left: calc(var(--pane-w) + 16px); right: 16px; top: 16px; bottom: 16px; max-height: none; border-radius: var(--r);
@@ -360,6 +388,8 @@
 <div id="app">
   <div id="stage" aria-label="3D model view. Drag to rotate, pinch to zoom, two fingers to pan, tap a part to select it, double-tap to zoom to it.">
     <div class="mlabel" id="mLabel" hidden></div>
+    <div class="triad-box" id="triadBox" aria-hidden="true"></div>
+    <div class="grid-label" id="gridLabel" aria-live="off"></div>
   </div>
 
   <header class="top" id="topBar">
@@ -425,6 +455,21 @@
         <div class="seg" role="group" aria-label="Colors">
           <button type="button" class="seg-btn" id="colSw" aria-pressed="true">SOLIDWORKS</button>
           <button type="button" class="seg-btn" id="colPart" aria-pressed="false">One per part</button>
+        </div>
+      </div>
+      <div class="tp-row">
+        <span class="tp-label">Backdrop</span>
+        <div class="seg" role="group" aria-label="Backdrop">
+          <button type="button" class="seg-btn" data-look="grid" aria-pressed="true">Grid floor</button>
+          <button type="button" class="seg-btn" data-look="plain" aria-pressed="false">Plain</button>
+          <button type="button" class="seg-btn" data-look="blueprint" aria-pressed="false">Blueprint</button>
+        </div>
+      </div>
+      <div class="tp-row">
+        <span class="tp-label">Planes</span>
+        <div class="seg" role="group" aria-label="Origin planes">
+          <button type="button" class="seg-btn" id="planesOn" aria-pressed="false">Show</button>
+          <button type="button" class="seg-btn" id="planesOff" aria-pressed="true">Hide</button>
         </div>
       </div>
       <div class="tp-row">

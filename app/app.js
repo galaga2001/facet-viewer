@@ -19,7 +19,11 @@ const viewer = new Viewer($('stage'), {
     select(id);
   },
 });
-const syncEdges = () => viewer.setEdgeColor(cssVar('--edge', '#1b242d'));
+window.facetViewer = viewer; // handy for debugging from the browser console
+const syncEdges = () => {
+  viewer.setEdgeColor(cssVar('--edge', '#1b242d'));
+  viewer.setGridColor(cssVar('--grid-line', '#3b4a5a'));
+};
 syncEdges();
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', syncEdges);
 new MutationObserver(syncEdges).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -150,6 +154,36 @@ function syncColorButtons(hasSw) {
 }
 $('colSw').onclick = () => { if (!model) return; colorMode = 'sw'; syncColorButtons(true); applyColors(); };
 $('colPart').onclick = () => { if (!model) return; colorMode = 'part'; syncColorButtons(!$('colSw').disabled); applyColors(); };
+// backdrop (grid floor / plain / blueprint) and origin planes, remembered on this device
+const pref = (k, fb) => { try { return localStorage.getItem(k) ?? fb; } catch (e) { return fb; } };
+const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+function setLook(look) {
+  viewer.setLook(look);
+  document.documentElement.dataset.look = look;
+  for (const b of document.querySelectorAll('[data-look]')) b.setAttribute('aria-pressed', String(b.dataset.look === look));
+  savePref('facet.look', look);
+}
+function setPlanes(on) {
+  viewer.setPlanesVisible(on);
+  $('planesOn').setAttribute('aria-pressed', String(on));
+  $('planesOff').setAttribute('aria-pressed', String(!on));
+  savePref('facet.planes', on ? '1' : '0');
+}
+for (const b of document.querySelectorAll('[data-look]')) b.onclick = () => setLook(b.dataset.look);
+$('planesOn').onclick = () => setPlanes(true);
+$('planesOff').onclick = () => setPlanes(false);
+const fmtGrid = (s) => {
+  const v = +(s * 1000).toPrecision(1);
+  return v >= 1000 ? `${v / 1000} m` : `${v} mm`;
+};
+viewer.onGrid = (s) => { $('gridLabel').textContent = `Grid ${fmtGrid(s)}`; };
+setLook(pref('facet.look', 'grid'));
+setPlanes(pref('facet.planes', '0') === '1');
+function syncTriad() {
+  const b = $('triadBox').getBoundingClientRect(), s = $('stage').getBoundingClientRect();
+  viewer.setTriadRect({ x: b.left - s.left, y: b.top - s.top, size: b.width });
+}
+
 $('edgeOn').onclick = () => { viewer.setEdgesVisible(true); $('edgeOn').setAttribute('aria-pressed', 'true'); $('edgeOff').setAttribute('aria-pressed', 'false'); };
 $('edgeOff').onclick = () => { viewer.setEdgesVisible(false); $('edgeOn').setAttribute('aria-pressed', 'false'); $('edgeOff').setAttribute('aria-pressed', 'true'); };
 
@@ -728,6 +762,7 @@ function applyLayout() {
   }
   updateToolHeight();
   updateViewShift();
+  syncTriad();
   // opening or closing the phone swaps screens: re-frame the model for the new view
   const flipped = lastSize && (w > h) !== (lastSize.w > lastSize.h);
   const ratio = lastSize ? (w * h) / (lastSize.w * lastSize.h) : 1;
