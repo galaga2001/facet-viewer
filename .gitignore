@@ -1,0 +1,5 @@
+desktop.ini
+.tmp.driveupload/
+~$*
+*.tmp
+__pycache__/

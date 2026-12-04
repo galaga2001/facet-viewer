@@ -1,0 +1,518 @@
+<title>Facet CAD Viewer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#e9edf1">
+<meta name="description" content="Open SOLIDWORKS parts and assemblies on your phone.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Facet">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  /* Layout: full-bleed 3D viewport like a CAD graphics area; slim header + thumb-reach toolbar float over it; sheets rise from the bottom on phones and dock left on wide screens. */
+  :root {
+    --bg: #e9edf1;
+    --bg-low: #c8d1da;
+    --panel: #fbfcfd;
+    --ink: #16212c;
+    --muted: #5a6774;
+    --line: #d3dae1;
+    --accent: #2b59c3;
+    --accent-ink: #ffffff;
+    --select: #e39a0e;
+    --edge: #26313c;
+    --cut: #c8553d;
+    --shadow: 0 10px 30px rgba(22, 33, 44, 0.14), 0 2px 6px rgba(22, 33, 44, 0.08);
+    --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-head: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --r: 14px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #1d242c; --bg-low: #0c1014; --panel: #161c22; --ink: #e5ebf1; --muted: #92a0ae; --line: #2b3440;
+      --accent: #7ea2ff; --accent-ink: #0c1422; --select: #f2b33d; --edge: #0a0d10;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #1d242c; --bg-low: #0c1014; --panel: #161c22; --ink: #e5ebf1; --muted: #92a0ae; --line: #2b3440;
+    --accent: #7ea2ff; --accent-ink: #0c1422; --select: #f2b33d; --edge: #0a0d10;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+    color-scheme: dark;
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.4 var(--font-ui);
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #app { position: fixed; inset: 0; }
+  #stage {
+    position: absolute; inset: 0;
+    background: linear-gradient(180deg, var(--bg) 0%, var(--bg) 35%, var(--bg-low) 100%);
+  }
+  .gl { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* header */
+  .top {
+    position: absolute; top: 0; left: 0; right: 0; z-index: 5;
+    display: flex; align-items: flex-start; gap: 12px; justify-content: space-between;
+    padding-top: calc(10px + env(safe-area-inset-top, 0px)); padding-bottom: 10px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+    pointer-events: none;
+  }
+  .top > * { pointer-events: auto; }
+  .doc { min-width: 0; }
+  .doc-kind { font: 500 11px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .doc h1 { margin: 2px 0 0; font: 600 21px/1.15 var(--font-head); letter-spacing: 0.01em; overflow-wrap: break-word; }
+  @media (max-width: 479px) {
+    #libBtn { width: 40px; padding: 0; justify-content: center; }
+    #libBtn .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+  .doc-meta { font: 400 12px/1.3 var(--font-mono); color: var(--muted); margin-top: 2px; }
+  .head-actions { display: flex; gap: 8px; flex: none; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px;
+    border-radius: 999px; background: var(--panel); box-shadow: var(--shadow); font-weight: 500; font-size: 14px;
+  }
+  .btn.primary { background: var(--accent); color: var(--accent-ink); }
+  .btn svg { width: 18px; height: 18px; }
+
+  /* toolbar */
+  .toolbar {
+    position: absolute; left: 50%; transform: translateX(-50%); z-index: 5;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    display: flex; gap: 2px; padding: 5px; border-radius: 18px;
+    background: var(--panel); box-shadow: var(--shadow);
+    max-width: calc(100% - 24px);
+  }
+  .tool {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    width: 54px; height: 54px; border-radius: 13px; font-size: 10.5px; font-weight: 500; color: var(--muted);
+  }
+  .tool:active, .tool[aria-expanded="true"], .tool[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+  .tool svg { color: var(--ink); }
+  .tool[aria-expanded="true"] svg, .tool[aria-pressed="true"] svg { color: var(--accent); }
+  .tool-sep { width: 1px; margin: 10px 3px; background: var(--line); }
+  @media (max-width: 420px) { .tool { width: 47px; font-size: 10px; } }
+
+  /* tool panel (views, measure, section, explode): sits just above the toolbar */
+  .tool-panel {
+    position: absolute; z-index: 6; left: 50%; transform: translateX(-50%);
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px)); width: min(460px, calc(100% - 24px));
+    background: var(--panel); border-radius: var(--r); box-shadow: var(--shadow); padding: 10px 14px 12px;
+    max-height: 46%; overflow: auto; overscroll-behavior: contain;
+  }
+  .tp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+  .tp-head h3 { margin: 0; font: 600 16px/1.2 var(--font-head); }
+  .tp-head .icon-btn { width: 32px; height: 32px; }
+  .tp-body { display: flex; flex-direction: column; gap: 10px; }
+  .tp-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .tp-label { font: 500 11px/1.2 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); min-width: 52px; }
+  .tp-val { font: 500 13px/1 var(--font-mono); min-width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+  .tp-foot { margin: 0; font-size: 12px; color: var(--muted); }
+  .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .seg-btn {
+    height: 34px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 500; white-space: nowrap;
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  .seg .seg-btn { background: transparent; }
+  .seg-btn[aria-pressed="true"] { background: var(--panel); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
+  .seg-btn:active { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .views-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .slider-row { display: flex; align-items: center; gap: 10px; }
+  .slider-row input { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
+  .m-result { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
+  .m-big { font: 600 24px/1.1 var(--font-mono); font-variant-numeric: tabular-nums; }
+  .m-hint { color: var(--muted); }
+  .m-rows { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; font-size: 13px; }
+  .m-rows dt { color: var(--muted); }
+  .m-rows dd { margin: 0; font-family: var(--font-mono); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .m-pick { display: flex; gap: 8px; align-items: baseline; }
+  .m-pick b { font: 600 12px/1 var(--font-mono); color: var(--accent-ink); background: var(--accent); border-radius: 5px; padding: 3px 6px; }
+  .mlabel {
+    position: absolute; z-index: 2; transform: translate(-50%, -140%); pointer-events: none; white-space: nowrap;
+    background: var(--accent); color: var(--accent-ink); font: 600 12.5px/1 var(--font-mono); padding: 5px 8px; border-radius: 7px;
+    box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
+  }
+
+  /* bill of materials */
+  .bom-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; flex: 1; padding: 0 max(8px, env(safe-area-inset-right, 0px)) 12px max(8px, env(safe-area-inset-left, 0px)); }
+  .bom { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .bom th { position: sticky; top: 0; background: var(--panel); text-align: left; font: 500 11px/1.2 var(--font-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  .bom td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .bom tbody tr { cursor: pointer; }
+  .bom tbody tr:active, .bom tbody tr.sel { background: color-mix(in srgb, var(--select) 16%, transparent); }
+  .bom .n, .bom .q { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; width: 1%; white-space: nowrap; }
+  .bom .pn { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+  .bom .desc { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .bom .mat { color: var(--muted); font-size: 12.5px; }
+  .bom-name { display: flex; align-items: center; gap: 8px; }
+  @media (max-width: 520px) { .bom .mat { display: none; } }
+  #bomSheet .head-actions .btn { height: 34px; box-shadow: none; border: 1px solid var(--line); }
+
+  .chip {
+    position: absolute; z-index: 5;
+    top: calc(64px + env(safe-area-inset-top, 0px)); right: max(16px, env(safe-area-inset-right, 0px));
+    height: 34px; padding: 0 14px; border-radius: 999px; background: var(--ink); color: var(--bg);
+    font-size: 13px; font-weight: 500; box-shadow: var(--shadow);
+  }
+
+  /* info card */
+  .card {
+    position: absolute; z-index: 6;
+    left: max(12px, env(safe-area-inset-left, 0px)); right: max(12px, env(safe-area-inset-right, 0px));
+    bottom: calc(84px + var(--tool-h, 0px) + env(safe-area-inset-bottom, 0px));
+    max-height: 55%; overflow: auto; overscroll-behavior: contain;
+    background: var(--panel); border-radius: var(--r); box-shadow: var(--shadow);
+    padding: 14px 16px 12px; border-top: 3px solid var(--select);
+  }
+  .card-head { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; }
+  .card-kind { font: 500 11px/1.2 var(--font-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+  .card h2 { margin: 3px 0 0; font: 600 19px/1.2 var(--font-head); overflow-wrap: anywhere; }
+  .card-desc { margin: 6px 0 0; color: var(--muted); font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .more summary {
+    list-style: none; display: flex; align-items: center; justify-content: space-between; cursor: pointer;
+    font-size: 13px; font-weight: 500; color: var(--muted); padding: 4px 0;
+  }
+  .more summary::-webkit-details-marker { display: none; }
+  .more summary svg { width: 18px; height: 18px; transition: transform 0.2s; }
+  .more[open] summary svg { transform: rotate(180deg); }
+  .more .props { margin-top: 6px; }
+  .icon-btn { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none; color: var(--muted); }
+  .icon-btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+  .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0 6px; }
+  .act {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 7px 2px; border-radius: 11px; min-width: 0;
+    background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12px; font-weight: 500;
+  }
+  .act[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+  .act svg { width: 20px; height: 20px; }
+  .props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13.5px; }
+  .props dt { color: var(--muted); }
+  .props dd { margin: 0; font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+  /* sheets */
+  .scrim { position: absolute; inset: 0; z-index: 7; background: rgba(10, 14, 18, 0.28); }
+  .sheet {
+    position: absolute; z-index: 8; left: 0; right: 0; bottom: 0;
+    max-height: 72%; display: flex; flex-direction: column;
+    background: var(--panel); border-radius: 18px 18px 0 0; box-shadow: var(--shadow);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .sheet-head {
+    display: flex; align-items: center; gap: 10px; justify-content: space-between;
+    padding: 14px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+  }
+  .sheet-head h2 { margin: 0; font: 600 18px/1.2 var(--font-head); }
+  .sheet-sub { font: 400 12px/1.2 var(--font-mono); color: var(--muted); }
+  .search {
+    margin: 0 max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
+    height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+    padding: 0 12px; font: inherit; font-size: 16px;
+  }
+  .list { list-style: none; margin: 0; padding: 0 0 12px; overflow: auto; overscroll-behavior: contain; min-height: 0; }
+  .row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 max(8px, env(safe-area-inset-right, 0px)) 0 calc(max(16px, env(safe-area-inset-left, 0px)) + var(--depth, 0) * 16px);
+    border-bottom: 1px solid var(--line);
+  }
+  .row.sel { background: color-mix(in srgb, var(--select) 16%, transparent); }
+  .row.off .row-main, .row.off .swatch { opacity: 0.45; }
+  .row.group .row-name { font-weight: 600; }
+  .swatch { width: 12px; height: 12px; border-radius: 3px; flex: none; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
+  .swatch.grp { background: none; border: 1.5px solid var(--muted); }
+  .row-main { flex: 1; min-width: 0; text-align: left; padding: 10px 0; display: flex; flex-direction: column; }
+  .row-name { font-family: var(--font-mono); font-size: 13.5px; overflow-wrap: anywhere; }
+  .row-desc { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .eye { width: 42px; height: 42px; display: grid; place-items: center; color: var(--muted); border-radius: 50%; flex: none; }
+  .eye[aria-pressed="false"] { color: var(--accent); }
+  .empty { padding: 18px 16px; color: var(--muted); }
+
+  .lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 4px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); }
+  .lib li { list-style: none; min-width: 0; }
+  .lib-item { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 6px; }
+  .thumb {
+    display: block; aspect-ratio: 4 / 3; max-width: 100%; border-radius: 10px; overflow: hidden;
+    background: #ffffff; border: 1px solid var(--line);
+  }
+  .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .lib-text { display: flex; flex-direction: column; min-width: 0; }
+  .lib-name { font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; }
+  .lib-meta { font-size: 12px; color: var(--muted); }
+  .lib-note { margin: 0 max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px)); color: var(--muted); font-size: 13px; }
+
+  .tree-col { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+
+  /* Docked layouts. "split": side by side — iPhone Duo open in landscape (pane on the left half, model on the right,
+     view buttons down the right edge for the right thumb), tablets and desktop. "stack": model above the fold,
+     controls below — iPhone Duo open upright or half-folded like a laptop. Set by app.js from the window shape
+     or, where the browser reports it, the fold position. */
+  :root { --pane-w: 340px; --pane-h: 46%; }
+  :root[data-layout="split"] #stage { left: var(--pane-w); }
+  :root[data-layout="stack"] #stage { bottom: var(--pane-h); }
+  :root[data-layout="split"] #partsSheet, :root[data-layout="stack"] #partsSheet {
+    z-index: 4; border-radius: 0; box-shadow: none; max-height: none; padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  :root[data-layout="split"] #partsSheet { top: 0; bottom: 0; left: 0; right: auto; width: var(--pane-w); border-right: 1px solid var(--line); }
+  :root[data-layout="stack"] #partsSheet {
+    top: auto; height: var(--pane-h); border-top: 1px solid var(--line);
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);
+  }
+  :root[data-layout="stack"] #partsSheet[hidden] { display: none; }
+  :root[data-layout="stack"] #partsSheet .toolbar { grid-column: 1 / -1; }
+  :root[data-layout="stack"] #partsSheet:has(#infoCard[hidden]) .tree-col { grid-column: 1 / -1; }
+  :root[data-layout="split"] #partsBtn, :root[data-layout="stack"] #partsBtn,
+  :root[data-layout="split"] #partsSheet [data-close], :root[data-layout="stack"] #partsSheet [data-close] { display: none; }
+
+  :root[data-layout="split"] .top { position: static; padding-right: 12px; pointer-events: auto; }
+  :root[data-layout="split"] .head-actions { gap: 6px; }
+  @media (max-height: 520px) {
+    /* phones turned sideways: give the parts list room */
+    :root[data-layout="split"] .doc-meta, :root[data-layout="split"] #partsSheet .sheet-head { display: none; }
+    :root[data-layout="split"] .top { padding-bottom: 6px; }
+    :root[data-layout="split"] .search { height: 34px; }
+    :root[data-layout="split"] .card { max-height: 58%; padding-top: 10px; }
+    :root[data-layout="split"] .card-desc { display: none; }
+  }
+  :root[data-layout="split"] #libBtn { width: 40px; padding: 0; justify-content: center; }
+  :root[data-layout="split"] #libBtn .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  :root[data-layout="split"] .doc h1 { font-size: 20px; }
+
+  :root[data-layout="split"] .toolbar {
+    left: auto; right: max(12px, env(safe-area-inset-right, 0px)); top: 50%; bottom: auto;
+    transform: translateY(-50%); flex-direction: column; max-width: none;
+  }
+  :root[data-layout="split"] .tool-sep { width: auto; height: 1px; margin: 3px 10px; }
+  :root[data-layout="stack"] .toolbar {
+    position: static; transform: none; margin: 10px auto 4px; box-shadow: none; border: 1px solid var(--line);
+  }
+
+  :root[data-layout="split"] .card, :root[data-layout="stack"] .card {
+    position: static; max-height: 46%; border-radius: 0; box-shadow: none; flex: none; margin: 0;
+  }
+  :root[data-layout="stack"] .card { max-height: none; border-left: 1px solid var(--line); }
+
+  :root[data-layout="split"] .chip { top: calc(16px + env(safe-area-inset-top, 0px)); }
+  :root[data-layout="split"] .toast { left: calc(var(--pane-w) + (100% - var(--pane-w)) / 2); top: calc(16px + env(safe-area-inset-top, 0px)); }
+  :root[data-layout="split"] #libSheet, :root[data-layout="split"] #bomSheet {
+    left: calc(var(--pane-w) + 16px); right: 16px; top: 16px; bottom: 16px; max-height: none; border-radius: var(--r);
+  }
+  :root[data-layout="stack"] #libSheet, :root[data-layout="stack"] #bomSheet { top: auto; height: var(--pane-h); max-height: none; border-radius: 0; }
+  :root[data-layout="split"] .tool-panel {
+    left: calc(var(--pane-w) + (100% - var(--pane-w) - 84px) / 2); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: min(460px, calc(100% - var(--pane-w) - 116px));
+  }
+  :root[data-layout="stack"] .tool-panel { bottom: calc(var(--pane-h) + 12px); }
+
+  .toast {
+    position: absolute; z-index: 10; left: 50%; transform: translateX(-50%);
+    top: calc(110px + env(safe-area-inset-top, 0px)); width: min(440px, calc(100% - 32px));
+    background: var(--ink); color: var(--bg); padding: 11px 14px; border-radius: 12px; font-size: 14px; box-shadow: var(--shadow);
+  }
+  .busy {
+    position: absolute; inset: 0; z-index: 11; display: grid; place-content: center; justify-items: center; gap: 12px;
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+  }
+  .busy p { margin: 0; font: 400 13px/1.3 var(--font-mono); color: var(--muted); }
+  .spinner { width: 30px; height: 30px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+  @keyframes spin { to { transform: rotate(1turn); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+  .drop {
+    position: absolute; inset: 12px; z-index: 12; border: 2px dashed var(--accent); border-radius: 18px;
+    display: grid; place-items: center; font: 600 20px var(--font-head); color: var(--accent);
+    background: color-mix(in srgb, var(--bg) 80%, transparent); pointer-events: none;
+  }
+  .vh { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; pointer-events: none; }
+</style>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+    "fflate": "https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js"
+  }
+}
+</script>
+
+<div id="app">
+  <div id="stage" aria-label="3D model view. Drag to rotate, pinch to zoom, two fingers to pan, tap a part to select it, double-tap to zoom to it.">
+    <div class="mlabel" id="mLabel" hidden></div>
+  </div>
+
+  <header class="top" id="topBar">
+    <div class="doc">
+      <div class="doc-kind" id="docKind">Loading</div>
+      <h1 id="docTitle">Facet</h1>
+      <div class="doc-meta" id="docMeta"></div>
+    </div>
+    <div class="head-actions">
+      <button class="btn" id="libBtn" type="button" data-sheet="libSheet" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6v6H4zM14 5h6v6h-6zM4 15h6v4H4zM14 15h6v4h-6z"/></svg><span class="lbl">Recent</span>
+      </button>
+      <button class="btn primary" id="openBtn" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5z"/></svg>Open
+      </button>
+      <input id="fileInput" class="vh" type="file" multiple tabindex="-1" aria-hidden="true">
+    </div>
+  </header>
+
+  <button class="chip" id="resetChip" type="button" hidden>Show all parts</button>
+
+  <nav class="toolbar" id="toolbar" aria-label="View">
+    <button class="tool" id="partsBtn" type="button" data-sheet="partsSheet" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h3M4 12h3M4 18h3M10 6h10M12 12h8M12 18h8M10 9v6"/></svg>Parts
+    </button>
+    <button class="tool" id="fitBtn" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/></svg>Fit
+    </button>
+    <button class="tool" type="button" data-tool="views" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>Views
+    </button>
+    <button class="tool" type="button" data-tool="measure" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16.5L16.5 3 21 7.5 7.5 21z"/><path d="M7.5 12l2 2M10.5 9l2 2M13.5 6l2 2"/></svg>Measure
+    </button>
+    <button class="tool" type="button" data-tool="section" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M2.5 15.5l19-6" stroke-dasharray="2.2 2"/></svg>Section
+    </button>
+    <button class="tool" type="button" data-tool="explode" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M3.5 3.5L7 7M20.5 3.5L17 7M3.5 20.5L7 17M20.5 20.5L17 17"/></svg>Explode
+    </button>
+    <button class="tool" id="bomBtn" type="button" data-sheet="bomSheet" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M4 9h16M4 14h16M9.5 4v16"/></svg>BOM
+    </button>
+  </nav>
+
+  <section class="tool-panel" id="toolPanel" hidden aria-live="polite">
+    <div class="tp-head">
+      <h3 id="tpTitle">Views</h3>
+      <button class="icon-btn" id="tpClose" type="button" aria-label="Close tool"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="tp-body" data-pane="views">
+      <div class="views-grid">
+        <button type="button" class="seg-btn" data-view="iso">Iso</button>
+        <button type="button" class="seg-btn" data-view="front">Front</button>
+        <button type="button" class="seg-btn" data-view="top">Top</button>
+        <button type="button" class="seg-btn" data-view="right">Right</button>
+        <button type="button" class="seg-btn" data-view="back">Back</button>
+        <button type="button" class="seg-btn" data-view="bottom">Bottom</button>
+        <button type="button" class="seg-btn" data-view="left">Left</button>
+      </div>
+      <div class="tp-row">
+        <span class="tp-label">Colors</span>
+        <div class="seg" role="group" aria-label="Colors">
+          <button type="button" class="seg-btn" id="colSw" aria-pressed="true">SOLIDWORKS</button>
+          <button type="button" class="seg-btn" id="colPart" aria-pressed="false">One per part</button>
+        </div>
+      </div>
+      <div class="tp-row">
+        <span class="tp-label">Edges</span>
+        <div class="seg" role="group" aria-label="Edges">
+          <button type="button" class="seg-btn" id="edgeOn" aria-pressed="true">Show</button>
+          <button type="button" class="seg-btn" id="edgeOff" aria-pressed="false">Hide</button>
+        </div>
+      </div>
+    </div>
+    <div class="tp-body" data-pane="measure">
+      <div id="mResult" class="m-result"></div>
+      <p class="tp-foot">Read from the stored mesh: points snapped to a corner, flat faces and holes are exact.</p>
+    </div>
+    <div class="tp-body" data-pane="section">
+      <div class="tp-row">
+        <div class="seg" role="group" aria-label="Cutting plane">
+          <button type="button" class="seg-btn" data-axis="z" aria-pressed="true">Front</button>
+          <button type="button" class="seg-btn" data-axis="y" aria-pressed="false">Top</button>
+          <button type="button" class="seg-btn" data-axis="x" aria-pressed="false">Right</button>
+        </div>
+        <button type="button" class="seg-btn" id="secFlip">Flip</button>
+      </div>
+      <label class="slider-row"><span class="tp-label">Depth</span><input type="range" id="secRange" min="0" max="1000" value="500"><span class="tp-val" id="secVal"></span></label>
+    </div>
+    <div class="tp-body" data-pane="explode">
+      <label class="slider-row"><span class="tp-label">Spread</span><input type="range" id="expRange" min="0" max="1000" value="0"><span class="tp-val" id="expVal">0%</span></label>
+      <div class="tp-row"><button type="button" class="seg-btn" id="expReset">Put back together</button></div>
+    </div>
+  </section>
+
+  <section class="card" id="infoCard" hidden aria-live="polite">
+    <div class="card-head">
+      <div style="min-width:0">
+        <div class="card-kind" id="infoKind">Component</div>
+        <h2 id="infoTitle"></h2>
+        <p class="card-desc" id="infoDesc" hidden></p>
+      </div>
+      <button class="icon-btn" id="infoClose" type="button" aria-label="Clear selection">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="actions">
+      <button class="act" id="zoomBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5M11 8.5v5M8.5 11h5"/></svg><span>Zoom</span></button>
+      <button class="act" id="hideBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.2 3.9M6.6 6.7C3.9 8.5 2 12 2 12s3.6 6.5 10 6.5c1.8 0 3.3-.5 4.6-1.2"/></svg><span>Hide</span></button>
+      <button class="act" id="isolateBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="8" height="8" rx="1"/><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5" opacity=".4"/></svg><span>Isolate</span></button>
+      <button class="act" id="ghostBtn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="11" height="11" rx="1" stroke-dasharray="2 2.2"/><rect x="9" y="9" width="11" height="11" rx="1"/></svg><span>See-through</span></button>
+    </div>
+    <details class="more" id="infoMore">
+      <summary><span id="infoSummary">Properties</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
+      <dl class="props" id="infoRows"></dl>
+    </details>
+  </section>
+
+  <div class="scrim" id="scrim" hidden></div>
+
+  <section class="sheet" id="partsSheet" hidden aria-label="Parts">
+    <div class="tree-col">
+      <div class="sheet-head">
+        <div><h2>Parts</h2><div class="sheet-sub" id="partCount"></div></div>
+        <button class="icon-btn" type="button" data-close aria-label="Close parts list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <input class="search" id="partSearch" type="search" placeholder="Search by name or description" autocomplete="off" enterkeyhint="search">
+      <ul class="list" id="partList"></ul>
+    </div>
+  </section>
+
+  <section class="sheet" id="bomSheet" hidden aria-label="Bill of materials">
+    <div class="sheet-head">
+      <div><h2>Bill of materials</h2><div class="sheet-sub" id="bomCount"></div></div>
+      <div class="head-actions">
+        <button class="btn" id="bomSave" type="button" hidden>Save CSV</button>
+        <button class="btn" id="bomCopy" type="button">Copy CSV</button>
+        <button class="icon-btn" type="button" data-close aria-label="Close bill of materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+    </div>
+    <div class="bom-scroll">
+      <table class="bom" id="bomTable">
+        <thead><tr><th class="n">Item</th><th>Part</th><th class="q">Qty</th><th class="mat">Material</th></tr></thead>
+        <tbody id="bomBody"></tbody>
+      </table>
+    </div>
+    <textarea id="bomText" class="vh" tabindex="-1" aria-hidden="true" readonly></textarea>
+  </section>
+
+  <section class="sheet" id="libSheet" hidden aria-label="Recent files">
+    <div class="sheet-head">
+      <div><h2>Recent</h2><div class="sheet-sub">Kept on this device only</div></div>
+      <button class="icon-btn" type="button" data-close aria-label="Close recent files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <p class="lib-note" id="libEmpty">Files you open appear here. To open an assembly, pick the .SLDASM on its own, add its .SLDPRT files for part properties, or pick a Pack and Go .zip.</p>
+    <ul class="lib list" id="libList"></ul>
+  </section>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <div class="busy" id="busy" hidden><div class="spinner"></div><p id="busyText"></p></div>
+  <div class="drop" id="drop" hidden>Drop SOLIDWORKS files to open</div>
+</div>
+
+<script type="module" src="app.js"></script>

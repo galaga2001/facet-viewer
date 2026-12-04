@@ -1,0 +1,51 @@
+# Facet — iPhone SOLIDWORKS viewer (working name)
+
+Opens real `.SLDPRT` / `.SLDASM` files directly on the phone. No SOLIDWORKS, no conversion step, no upload: files are read in the browser.
+
+## Folders
+- `app/` — the web app (no build step). `index.html` + `app.js` (UI) + `viewer.js` (three.js 3D view) + `swfile.js` (SOLIDWORKS file reader). `samples/` holds the Tricorder assembly used as the opening sample.
+- `proof/` — the original Python decoders and renders that proved the format (2026-12-04).
+
+## Run locally
+`python -m http.server 8765 --directory app` then open http://localhost:8765 (also in `.claude/launch.json` as `facet-viewer`).
+
+## v1 features
+1. Open a part, an assembly on its own, an assembly + part files, or a Pack and Go `.zip` (Files app / Google Drive / drag-drop).
+2. Touch navigation: drag to orbit, pinch to zoom, two fingers to pan, double-tap a part to zoom to it, double-tap empty space to fit; Fit / Iso / Front / Top / Right buttons.
+3. Parts list: search, tap to select (selected part glows through anything in front of it), eye to hide/show.
+4. Part card: Zoom, Hide, Isolate, See-through; part number, description, all custom properties, SW material, size in mm, qty.
+5. Recent files with the file's own SOLIDWORKS thumbnail, kept on the device.
+
+## v3 tools (2026-12-04)
+- **Real colors**: SOLIDWORKS appearance colors per part/instance; Views panel toggles to one color per part.
+- **Measure**: tap a corner (snaps within 14 px), flat face or hole. Gives Ø/R for round faces, and between two picks: distance, ΔX/ΔY/ΔZ, gap between parallel faces, angle between faces, center-to-center for parallel holes, center-to-face. Uses `classifyFace()` in viewer.js (normal-covariance eigen test + circle fit through the face's vertices, which lie on the true surface).
+- **Section**: Front/Top/Right plane, depth slider, flip; cut faces filled (back faces drawn flat in `--cut`).
+- **Explode**: spread slider (radial from assembly center), "Put back together".
+- **BOM**: grouped by part, qty, part no., description, material; tap a row to highlight every instance; Copy CSV.
+
+## iPhone Duo layouts (2026-12-04)
+Duo screens: closed 466×678 pt (DPR 3); open 951×669 landscape with the fold running top to bottom, or 669×951 upright with the fold as a horizontal band.
+`app.js applyLayout()` picks one of three layouts (`<html data-layout>`):
+- `phone` — closed Duo and ordinary phones: floating toolbar, bottom sheets; the 3D picture slides up so the model stays centred above the part card.
+- `split` — open Duo in landscape (also sideways phones, tablets, desktop): parts + card in a left pane (~34% wide, left thumb), model on the right clear of the fold, view buttons down the right edge (right thumb).
+- `stack` — open Duo upright or half-folded: model above the fold, below it the toolbar plus parts list and part card side by side.
+If the browser exposes the fold (`window.viewport.segments`), the pane snaps exactly to one side of it. Opening/closing the phone re-frames the model.
+Not verified on a real Duo yet; Safari's fold support is unknown.
+
+## File format (verified on 440 parts + 50 assemblies, SW 2010 & 2021 saves)
+- Sections: marker `14 00 06 00 08 00`, then at +14 `u32 compSize, u32 rawSize, u32 nameLen`, name bytes rotated left 4 bits, raw deflate data. A name can repeat; the copy that inflates to `rawSize` is the live one.
+- `Contents/DisplayLists`: blocks `int32 (12, 100, k, N)` + N×xyz float32 (metres), then the same header + N normals. The int32s just before the vertices are triangle-strip lengths that sum to N.
+- `swXmlContents/COMPINSTANCETREE` (assemblies): XML with files, instances, `swTransform` = 16 numbers, row-vector 4×4, translation in the last row.
+- `FaceTessellations/Directory` + `FaceTessellations/000-000-00n`: the assembly's own copy of each unique part's mesh, same block format. Directory entries = component name `Part-1@Asm`, 8-byte id, chunk name (empty for repeat instances). Record starts 4 bytes before the id in the chunk. This is why an `.SLDASM` opens alone.
+- `docProps/custom.xml` custom properties, `swXmlContents/MATERIALTREE` material + swatch colour, `PreviewPNG` thumbnail.
+- Each DisplayLists block is one B-rep face (its id string, e.g. `moShellSurfIdRep_c,75,...`, sits just before it).
+- Appearance colour: a visual-properties record = class tag (inline `moVisualProperties_c`, or a `0x80nn` class reference) + `R G B 00` + `00000000` + (`c0c0c000`|`00000000`) + an `ff fe ff` string. In a part, the first record in DisplayLists is the part colour.
+- Assembly `Contents/DisplayLists` has a section per instance starting with the UTF-16 name `Part-1@Asm`, then config, file path, the part's Description, then its colour record (repeat instances have no record; use instance 1 / the part file).
+
+## Known gaps
+- Files saved without display data (3 of 440 here: downloaded hardware + 1591C lid) can't show; the app says to re-save them.
+- Pre-2015 files (OLE container) not supported yet. Face-level appearance overrides and textures not read (one colour per part). Only the active configuration. Sub-assembly transforms composed parent×child but untested (no nested assemblies in this drive).
+- Measurements use the display mesh, not exact B-rep.
+
+## Before selling
+IP-lawyer review of the reverse-engineered reader; don't use "SOLIDWORKS" in the product name. Native App Store build without a Mac: wrap `app/` with Capacitor, build iOS in the cloud (Codemagic / GitHub Actions macOS / Expo EAS), Apple Developer Program $99/yr.
