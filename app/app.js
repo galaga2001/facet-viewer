@@ -1,6 +1,8 @@
 import { unzipSync } from 'fflate';
+import * as THREE from 'three';
 import { Viewer } from './viewer.js';
 import { buildModel, isSolidWorksName, baseName } from './swfile.js';
+import { toSTL, to3MF, toSTEP } from './export.js';
 
 const $ = (id) => document.getElementById(id);
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -91,13 +93,22 @@ async function open(entries, { save = true, sample = false } = {}) {
     toast(m.notes[0] || 'Nothing to show in those files.');
     return;
   }
+  show(m, { sample });
+  if (m.notes.length) toast(m.notes.join(' '), 6500);
+  if (save && !sample) saveRecent(entries, m).catch(() => {});
+}
+
+// put a built model on screen; parent = the assembly a single part was opened from
+function show(m, { sample = false, parent = null } = {}) {
   setTool(null);
+  closeSheets();
   model = m;
   model.sample = sample;
+  model.parent = parent;
   // two colour sets: the SOLIDWORKS appearance colours, and one distinct colour per part
   const colorOf = new Map();
   for (const it of m.items) {
-    if (it.group) continue;
+    if (it.group || it.partColor) continue;
     if (m.kind === 'part') it.partColor = it.material?.color || DEFAULT_PART;
     else {
       if (!colorOf.has(it.partName)) colorOf.set(it.partName, PALETTE[colorOf.size % PALETTE.length]);
@@ -121,13 +132,26 @@ async function open(entries, { save = true, sample = false } = {}) {
   renderTree();
   renderInfo();
   updateResetChip();
-  if (!$('bomSheet').hidden) renderBom();
-  if (m.notes.length) toast(m.notes.join(' '), 6500);
-  if (save && !sample) saveRecent(entries, m).catch(() => {});
 }
 
+// open one part of the assembly on its own, in its own coordinates (like opening the .SLDPRT)
+function openPart(it) {
+  if (!it || it.group) return;
+  const part = {
+    ...it, id: it.partName, label: it.partName, path: it.partName, depth: 0, qty: 1, hidden: false,
+    matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+  };
+  show({
+    kind: 'part', title: it.partName, fileName: it.fileName, items: [part], notes: [], props: it.props, preview: null,
+    stats: { instances: 1, unique: 1, fromFiles: it.source === 'Part file' ? 1 : 0 },
+  }, { parent: model });
+}
+$('backBtn').onclick = () => { if (model?.parent) show(model.parent, { sample: model.parent.sample, parent: model.parent.parent }); };
+
 function renderHeader() {
-  $('docKind').textContent = model.sample ? 'Sample assembly' : model.kind === 'assembly' ? 'Assembly' : model.kind === 'parts' ? 'Parts' : 'Part';
+  $('backBtn').hidden = !model.parent;
+  if (model.parent) $('backLabel').textContent = model.parent.title;
+  $('docKind').textContent = model.parent ? 'Part from assembly' : model.sample ? 'Sample assembly' : model.kind === 'assembly' ? 'Assembly' : model.kind === 'parts' ? 'Parts' : 'Part';
   $('docTitle').textContent = model.title;
   const s = model.stats;
   $('docMeta').textContent = model.kind === 'assembly'
@@ -197,6 +221,7 @@ function select(id, { fly = false, fromTree = false, all = false } = {}) {
   }
   viewer.setSelected(selectedIds);
   if (fly && selected) viewer.zoomTo(selected);
+  if (tool === 'move') { if (selectedIds.length) viewer.startMove(selectedIds, moveMode); else viewer.endMove(); syncMoveUI(); }
   renderInfo();
   markTreeSelection(fromTree);
   markBomSelection();
@@ -205,7 +230,9 @@ function select(id, { fly = false, fromTree = false, all = false } = {}) {
 function renderInfo() {
   const card = $('infoCard');
   const it = selected && byId.get(selected);
-  if (!it) { card.hidden = true; updateViewShift(); return; }
+  // while moving a part on a phone, the move panel replaces the card
+  if (!it || (tool === 'move' && layout === 'phone')) { card.hidden = true; updateViewShift(); return; }
+  $('openPartBtn').hidden = model.kind !== 'assembly';
   const v = viewer.items.get(it.id);
   const size = [0, 1, 2].map((a) => mm(it.mesh.max[a] - it.mesh.min[a]));
   const partNo = partNoOf(it);
@@ -277,6 +304,10 @@ $('ghostBtn').onclick = () => {
   renderInfo();
   updateResetChip();
 };
+$('moveBtn').onclick = () => { if (selected) setTool('move'); };
+$('openPartBtn').onclick = () => { if (selected) openPart(byId.get(selected)); };
+$('exportBtn').onclick = () => openExport('part');
+
 $('resetChip').onclick = () => {
   viewer.showAll();
   renderTree();
@@ -394,21 +425,9 @@ function bomCsv() {
 // Saving a file only works on the hosted app (claude.ai blocks downloads): share sheet on iPhone, download elsewhere
 const topLevel = (() => { try { return window.top === window.self; } catch (e) { return false; } })();
 $('bomSave').hidden = !topLevel;
-$('bomSave').onclick = async () => {
+$('bomSave').onclick = () => {
   if (!model) return;
-  const name = `${model.title} BOM.csv`;
-  const file = new File([bomCsv()], name, { type: 'text/csv' });
-  try {
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
-  } catch (e) { if (e.name === 'AbortError') return; }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  saveFile(new File([bomCsv()], `${model.title} BOM.csv`, { type: 'text/csv' }));
 };
 $('bomCopy').onclick = () => {
   if (!model) return;
@@ -464,11 +483,12 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- tools: views, measure, section, explode ----------
-const TOOL_TITLES = { views: 'Views', measure: 'Measure', section: 'Section view', explode: 'Exploded view' };
+const TOOL_TITLES = { views: 'Views', measure: 'Measure', section: 'Section view', explode: 'Exploded view', move: 'Move part' };
 function setTool(name) {
   if (name && name === tool) name = null;
   if (tool === 'measure') { measure = []; viewer.clearMeasure(); $('mLabel').hidden = true; }
   if (tool === 'section' && name !== 'section') viewer.setSection(null);
+  if (tool === 'move' && name !== 'move') { viewer.endMove(); tool = null; renderInfo(); }
   tool = name;
   syncToolButtons();
   const panel = $('toolPanel');
@@ -490,8 +510,126 @@ function setTool(name) {
   }
   if (tool === 'section') applySection();
   if (tool === 'explode') syncExplodeUI();
+  if (tool === 'move') {
+    if (selectedIds.length) viewer.startMove(selectedIds, moveMode);
+    syncMoveUI();
+    renderInfo();
+  }
   updateToolHeight();
   updateViewShift();
+}
+
+// move / rotate
+let moveMode = 'translate';
+function syncMoveUI() {
+  for (const b of document.querySelectorAll('[data-move]')) b.setAttribute('aria-pressed', String(b.dataset.move === moveMode));
+  $('snapSeg').hidden = moveMode !== 'translate';
+  $('rotNote').hidden = moveMode !== 'rotate';
+  const it = selected && byId.get(selected);
+  $('moveHint').textContent = it
+    ? `${selectedIds.length > 1 ? `${it.partName} × ${selectedIds.length}` : it.label}: drag an arrow to slide it, or a ring to turn it.`
+    : 'Tap a part to move it.';
+  $('moveReset').disabled = !selectedIds.some((id) => viewer.isMoved(id));
+  $('moveResetAll').disabled = !viewer.anyMoved();
+}
+viewer.onMove = () => { $('moveReset').disabled = false; $('moveResetAll').disabled = false; };
+for (const b of document.querySelectorAll('[data-move]')) b.onclick = () => { moveMode = b.dataset.move; viewer.setMoveMode(moveMode); syncMoveUI(); };
+for (const b of document.querySelectorAll('[data-snap]')) b.onclick = () => {
+  viewer.setMoveSnap(Number(b.dataset.snap) / 1000);
+  for (const x of document.querySelectorAll('[data-snap]')) x.setAttribute('aria-pressed', String(x === b));
+};
+$('moveReset').onclick = () => { viewer.resetMoves(selectedIds); syncMoveUI(); };
+$('moveResetAll').onclick = () => { viewer.resetMoves(); syncMoveUI(); };
+
+// ---------- export ----------
+const exp = { scope: 'part', fmt: 'stl', axes: 'z' };
+let pendingFile = null;
+const EXPORT_NOTES = {
+  stl: 'Triangle mesh in millimetres. Opens in any slicer or CAD program.',
+  '3mf': 'Mesh in millimetres with part names and colors. Bambu Studio, Orca and Prusa open it directly.',
+  step: 'Faceted STEP: the shape as flat triangles. SOLIDWORKS, Fusion and FreeCAD open it as a mesh-based body, not exact curved surfaces.',
+};
+function openExport(scope) {
+  if (!model) return;
+  setTool(null);
+  exp.scope = scope === 'part' && selected ? 'part' : 'model';
+  pendingFile = null;
+  syncExportUI();
+  openSheet('exportSheet');
+}
+function syncExportUI() {
+  const it = selected && byId.get(selected);
+  const partBtn = document.querySelector('[data-scope="part"]');
+  partBtn.disabled = !it;
+  for (const b of document.querySelectorAll('[data-scope]')) b.setAttribute('aria-pressed', String(b.dataset.scope === exp.scope));
+  for (const b of document.querySelectorAll('[data-fmt]')) b.setAttribute('aria-pressed', String(b.dataset.fmt === exp.fmt));
+  for (const b of document.querySelectorAll('[data-axes]')) b.setAttribute('aria-pressed', String(b.dataset.axes === exp.axes));
+  const visible = model.items.filter((x) => !x.group && !viewer.items.get(x.id)?.hidden).length;
+  $('exportSub').textContent = exp.scope === 'part' && it ? it.partName : `${model.title} · ${visible} part${visible === 1 ? '' : 's'} shown`;
+  $('exportNote').textContent = EXPORT_NOTES[exp.fmt] + (exp.axes === 'z' && exp.fmt !== 'step' ? ' Turned Z-up and set on a 256 mm plate.' : '');
+  $('exportGo').textContent = pendingFile ? `Save ${pendingFile.name}` : `Export ${exp.fmt.toUpperCase()}`;
+}
+for (const b of document.querySelectorAll('[data-scope]')) b.onclick = () => { exp.scope = b.dataset.scope; pendingFile = null; syncExportUI(); };
+for (const b of document.querySelectorAll('[data-fmt]')) b.onclick = () => {
+  exp.fmt = b.dataset.fmt;
+  exp.axes = exp.fmt === 'step' ? 'sw' : 'z'; // CAD keeps its own axes; slicers want Z up
+  pendingFile = null;
+  syncExportUI();
+};
+for (const b of document.querySelectorAll('[data-axes]')) b.onclick = () => { exp.axes = b.dataset.axes; pendingFile = null; syncExportUI(); };
+$('exportModelBtn').onclick = () => openExport('model');
+
+function exportBodies() {
+  if (exp.scope === 'part') {
+    const it = byId.get(selected);
+    // the part on its own, in its own coordinates
+    return { name: it.partName, bodies: [{ name: it.partName, color: it.color, mesh: it.mesh, matrix: new THREE.Matrix4() }] };
+  }
+  const bodies = model.items
+    .filter((x) => !x.group && !viewer.items.get(x.id)?.hidden)
+    .map((x) => ({ name: x.label, color: x.color, mesh: x.mesh, matrix: viewer.worldMatrix(x.id) }));
+  return { name: model.title, bodies };
+}
+$('exportGo').onclick = async () => {
+  if (!model) return;
+  if (!pendingFile) {
+    const { name, bodies } = exportBodies();
+    if (!bodies.length) { toast('Nothing to export: every part is hidden.'); return; }
+    const opts = { zUp: exp.axes === 'z', plate: exp.axes === 'z' };
+    let blob;
+    try {
+      blob = exp.fmt === 'stl' ? toSTL(bodies, opts) : exp.fmt === '3mf' ? to3MF(bodies, opts) : toSTEP(bodies, opts, name);
+    } catch (err) {
+      console.error(err);
+      toast("That export didn't work. Try STL, or a single part.");
+      return;
+    }
+    const ext = exp.fmt === 'step' ? 'step' : exp.fmt;
+    pendingFile = new File([blob], `${name}.${ext}`, { type: blob.type || 'application/octet-stream' });
+  }
+  const ok = await saveFile(pendingFile);
+  if (ok) { pendingFile = null; closeSheets(); toast('Exported.'); } else syncExportUI();
+};
+
+// hand a file to the phone: share sheet (Save to Files, AirDrop, Bambu Handy…) or a download elsewhere.
+// Returns false when the phone wants a fresh tap first (large files take long enough for iOS to ask).
+async function saveFile(file) {
+  if (!topLevel) { toast('Saving files works in the installed app: galaga2001.github.io/facet-viewer'); return true; }
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: file.name }); return true; }
+  } catch (e) {
+    if (e.name === 'AbortError') return true;
+    if (e.name === 'NotAllowedError') return false;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return true;
 }
 function syncToolButtons() {
   for (const b of document.querySelectorAll('[data-tool]')) {

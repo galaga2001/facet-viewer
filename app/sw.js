@@ -1,11 +1,12 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v7';
+const VERSION = 'facet-v8';
 const SHELL = [
   './',
   'index.html',
   'app.js',
   'viewer.js',
   'swfile.js',
+  'export.js',
   'manifest.webmanifest',
   'apple-touch-icon.png',
   'icons/icon-192.png',
@@ -16,6 +17,7 @@ const CDN = [
   'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js',
   'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js',
   'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js',
+  'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/TransformControls.js',
   'https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js',
 ];
 

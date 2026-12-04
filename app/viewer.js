@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 const VIEWS = {
   iso: [1, 0.85, 1],
@@ -86,6 +87,22 @@ export class Viewer {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
     this.marks = [];
+
+    // move / rotate handle (acts on a pivot; the parts follow it)
+    this.pivot = new THREE.Object3D();
+    this.scene.add(this.pivot);
+    this.tc = new TransformControls(this.camera, r.domElement);
+    this.tc.setSize(1.25);
+    this.tc.setSpace('world');
+    this.tc.setRotationSnap(THREE.MathUtils.degToRad(15));
+    this.tc.enabled = false;
+    this.tcHelper = this.tc.getHelper();
+    this.tcHelper.visible = false;
+    this.scene.add(this.tcHelper);
+    this.tc.addEventListener('dragging-changed', (e) => { this.controls.enabled = !e.value; });
+    this.tc.addEventListener('change', () => this.requestRender());
+    this.tc.addEventListener('objectChange', () => this._applyMove());
+    this.moveIds = [];
 
     this._makeFloor(accent);
     this._makeTriad();
@@ -415,6 +432,7 @@ export class Viewer {
   }
 
   clear() {
+    this.endMove();
     this.clearMeasure();
     this.setSection(null);
     for (const it of this.items.values()) it.material.dispose();
@@ -464,7 +482,7 @@ export class Viewer {
         mesh.add(edges);
       }
       this.root.add(mesh);
-      this.items.set(it.id, { mesh, edges, material, baseColor: it.color, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), dir: new THREE.Vector3() });
+      this.items.set(it.id, { mesh, edges, material, baseColor: it.color, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), origBase: mesh.matrix.clone(), dir: new THREE.Vector3() });
     }
     this.root.updateMatrixWorld(true);
     const box = this.box();
@@ -543,6 +561,61 @@ export class Viewer {
     for (const it of this.items.values()) { it.hidden = false; it.ghost = false; this._setLook(it); }
     this.requestRender();
   }
+
+  // ---------- move / rotate ----------
+  startMove(ids, mode = 'translate') {
+    this.endMove();
+    const list = ids.filter((id) => this.items.has(id));
+    if (!list.length) return;
+    this.moveIds = list;
+    const c = this.box(list).getCenter(new THREE.Vector3());
+    this.pivot.position.copy(c);
+    this.pivot.quaternion.identity();
+    this.pivot.scale.set(1, 1, 1);
+    this.pivot.updateMatrixWorld(true);
+    this.pivotStartInv = this.pivot.matrixWorld.clone().invert();
+    this.moveStart = list.map((id) => this.items.get(id).base.clone());
+    this.tc.attach(this.pivot);
+    this.tc.setMode(mode);
+    this.tc.enabled = true;
+    this.tcHelper.visible = true;
+    this.requestRender();
+  }
+
+  setMoveMode(mode) { this.tc.setMode(mode); this.requestRender(); }
+  setMoveSnap(m) { this.tc.setTranslationSnap(m || null); }
+
+  endMove() {
+    if (!this.moveIds.length) return;
+    this.tc.detach();
+    this.tc.enabled = false;
+    this.tcHelper.visible = false;
+    this.moveIds = [];
+    this.controls.enabled = true;
+    this.requestRender();
+  }
+
+  _applyMove() {
+    this.pivot.updateMatrixWorld(true);
+    const delta = this.pivot.matrixWorld.clone().multiply(this.pivotStartInv);
+    this.moveIds.forEach((id, k) => { this.items.get(id).base.copy(delta).multiply(this.moveStart[k]); });
+    this.setExplode(this.explodeT);
+    if (this.onMove) this.onMove();
+  }
+
+  isMoved(id) { const it = this.items.get(id); return !!it && !it.base.equals(it.origBase); }
+  anyMoved() { return [...this.items.keys()].some((id) => this.isMoved(id)); }
+
+  resetMoves(ids) {
+    for (const id of ids || this.items.keys()) { const it = this.items.get(id); if (it) it.base.copy(it.origBase); }
+    const again = this.moveIds.slice();
+    const mode = this.tc.getMode();
+    this.setExplode(this.explodeT);
+    if (again.length) this.startMove(again, mode);
+  }
+
+  // local -> world (metres) for export: includes moves, not the exploded spread
+  worldMatrix(id) { const it = this.items.get(id); return it ? it.base.clone() : null; }
 
   // ---------- explode ----------
   setExplode(t) {
@@ -793,6 +866,8 @@ export class Viewer {
       active.set(e.pointerId, true);
       if (active.size === 1) gesture = { x: e.clientX, y: e.clientY, t: performance.now(), multi: false };
       else if (gesture) gesture.multi = true;
+      // a touch on the move handle is a drag of the handle, never a tap on a part
+      if (gesture && this.tc.enabled && (this.tc.axis !== null || this.tc.dragging)) gesture.multi = true;
       if (this.tween) this.tween = null;
     });
     const up = (e) => {

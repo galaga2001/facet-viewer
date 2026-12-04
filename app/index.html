@@ -150,6 +150,18 @@
     box-shadow: var(--shadow); font-variant-numeric: tabular-nums;
   }
 
+  .back-btn {
+    display: inline-flex; align-items: center; gap: 2px; margin: 0 0 4px -6px; padding: 4px 10px 4px 4px; border-radius: 999px;
+    font: 500 13px/1.2 var(--font-ui); color: var(--accent); background: color-mix(in srgb, var(--panel) 85%, transparent);
+    max-width: 100%;
+  }
+  .back-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .back-btn svg { width: 18px; height: 18px; flex: none; }
+
+  /* export */
+  .exp-body { display: flex; flex-direction: column; gap: 12px; padding: 4px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); overflow: auto; }
+  .exp-go { align-self: flex-start; }
+
   /* bill of materials */
   .bom-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; flex: 1; padding: 0 max(8px, env(safe-area-inset-right, 0px)) 12px max(8px, env(safe-area-inset-left, 0px)); }
   .bom { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -349,6 +361,13 @@
     left: calc(var(--pane-w) + 16px); right: 16px; top: 16px; bottom: 16px; max-height: none; border-radius: var(--r);
   }
   :root[data-layout="stack"] #libSheet, :root[data-layout="stack"] #bomSheet { top: auto; height: var(--pane-h); max-height: none; border-radius: 0; }
+  :root[data-layout="split"] #exportSheet {
+    left: calc(var(--pane-w) + (100% - var(--pane-w)) / 2 - 230px); right: auto; width: 460px; max-width: calc(100% - var(--pane-w) - 32px);
+    top: auto; bottom: 16px; border-radius: var(--r);
+  }
+  @media (min-width: 640px) {
+    :root[data-layout="phone"] #exportSheet { left: 50%; right: auto; transform: translateX(-50%); width: 480px; }
+  }
   :root[data-layout="split"] .tool-panel {
     left: calc(var(--pane-w) + (100% - var(--pane-w) - 84px) / 2); bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     width: min(460px, calc(100% - var(--pane-w) - 116px));
@@ -394,6 +413,7 @@
 
   <header class="top" id="topBar">
     <div class="doc">
+      <button class="back-btn" id="backBtn" type="button" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span id="backLabel">Assembly</span></button>
       <div class="doc-kind" id="docKind">Loading</div>
       <h1 id="docTitle">Facet</h1>
       <div class="doc-meta" id="docMeta"></div>
@@ -405,7 +425,7 @@
       <button class="btn primary" id="openBtn" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5z"/></svg>Open
       </button>
-      <input id="fileInput" class="vh" type="file" multiple tabindex="-1" aria-hidden="true">
+      <input id="fileInput" class="vh" type="file" multiple accept=".sldprt,.sldasm,.zip,application/zip,application/octet-stream" tabindex="-1" aria-hidden="true">
     </div>
   </header>
 
@@ -473,6 +493,10 @@
         </div>
       </div>
       <div class="tp-row">
+        <span class="tp-label">Export</span>
+        <button type="button" class="seg-btn" id="exportModelBtn">Export whole model…</button>
+      </div>
+      <div class="tp-row">
         <span class="tp-label">Edges</span>
         <div class="seg" role="group" aria-label="Edges">
           <button type="button" class="seg-btn" id="edgeOn" aria-pressed="true">Show</button>
@@ -494,6 +518,25 @@
         <button type="button" class="seg-btn" id="secFlip">Flip</button>
       </div>
       <label class="slider-row"><span class="tp-label">Depth</span><input type="range" id="secRange" min="0" max="1000" value="500"><span class="tp-val" id="secVal"></span></label>
+    </div>
+    <div class="tp-body" data-pane="move">
+      <div class="m-hint" id="moveHint">Drag an arrow to slide the part, or a ring to turn it.</div>
+      <div class="tp-row">
+        <div class="seg" role="group" aria-label="Move or rotate">
+          <button type="button" class="seg-btn" data-move="translate" aria-pressed="true">Move</button>
+          <button type="button" class="seg-btn" data-move="rotate" aria-pressed="false">Rotate</button>
+        </div>
+        <div class="seg" role="group" aria-label="Snap" id="snapSeg">
+          <button type="button" class="seg-btn" data-snap="0" aria-pressed="true">Free</button>
+          <button type="button" class="seg-btn" data-snap="1" aria-pressed="false">1 mm</button>
+          <button type="button" class="seg-btn" data-snap="10" aria-pressed="false">10 mm</button>
+        </div>
+        <span class="tp-foot" id="rotNote" hidden>Turns in 15° steps</span>
+      </div>
+      <div class="tp-row">
+        <button type="button" class="seg-btn" id="moveReset">Put this part back</button>
+        <button type="button" class="seg-btn" id="moveResetAll">Put all parts back</button>
+      </div>
     </div>
     <div class="tp-body" data-pane="explode">
       <label class="slider-row"><span class="tp-label">Spread</span><input type="range" id="expRange" min="0" max="1000" value="0"><span class="tp-val" id="expVal">0%</span></label>
@@ -517,6 +560,9 @@
       <button class="act" id="hideBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M10.6 5.6A10 10 0 0 1 12 5.5c6.4 0 10 6.5 10 6.5a17 17 0 0 1-3.2 3.9M6.6 6.7C3.9 8.5 2 12 2 12s3.6 6.5 10 6.5c1.8 0 3.3-.5 4.6-1.2"/></svg><span>Hide</span></button>
       <button class="act" id="isolateBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="8" height="8" rx="1"/><path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5" opacity=".4"/></svg><span>Isolate</span></button>
       <button class="act" id="ghostBtn" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="11" height="11" rx="1" stroke-dasharray="2 2.2"/><rect x="9" y="9" width="11" height="11" rx="1"/></svg><span>See-through</span></button>
+      <button class="act" id="moveBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg><span>Move</span></button>
+      <button class="act" id="openPartBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/><path d="M14 4h6v6M20 4l-9 9"/></svg><span>Open part</span></button>
+      <button class="act" id="exportBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span>Export</span></button>
     </div>
     <details class="more" id="infoMore">
       <summary><span id="infoSummary">Properties</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
@@ -554,6 +600,39 @@
       </table>
     </div>
     <textarea id="bomText" class="vh" tabindex="-1" aria-hidden="true" readonly></textarea>
+  </section>
+
+  <section class="sheet" id="exportSheet" hidden aria-label="Export">
+    <div class="sheet-head">
+      <div><h2>Export</h2><div class="sheet-sub" id="exportSub"></div></div>
+      <button class="icon-btn" type="button" data-close aria-label="Close export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="exp-body">
+      <div class="tp-row">
+        <span class="tp-label">What</span>
+        <div class="seg" role="group" aria-label="What to export">
+          <button type="button" class="seg-btn" data-scope="part" aria-pressed="true">This part</button>
+          <button type="button" class="seg-btn" data-scope="model" aria-pressed="false">Whole model</button>
+        </div>
+      </div>
+      <div class="tp-row">
+        <span class="tp-label">Format</span>
+        <div class="seg" role="group" aria-label="File format">
+          <button type="button" class="seg-btn" data-fmt="stl" aria-pressed="true">STL</button>
+          <button type="button" class="seg-btn" data-fmt="3mf" aria-pressed="false">3MF</button>
+          <button type="button" class="seg-btn" data-fmt="step" aria-pressed="false">STEP</button>
+        </div>
+      </div>
+      <div class="tp-row">
+        <span class="tp-label">Axes</span>
+        <div class="seg" role="group" aria-label="Orientation">
+          <button type="button" class="seg-btn" data-axes="z" aria-pressed="true">Z up, on the plate</button>
+          <button type="button" class="seg-btn" data-axes="sw" aria-pressed="false">As in SOLIDWORKS</button>
+        </div>
+      </div>
+      <p class="tp-foot" id="exportNote"></p>
+      <button class="btn primary exp-go" id="exportGo" type="button">Export</button>
+    </div>
   </section>
 
   <section class="sheet" id="libSheet" hidden aria-label="Recent files">
