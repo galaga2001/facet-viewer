@@ -407,6 +407,7 @@ function closeSheets() {
 $('scrim').onclick = closeSheets;
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = closeSheets;
 $('partsBtn').onclick = () => {
+  if (naturalLayout !== 'phone') return setPaneOpen(true); // wide screen with the list hidden: dock it again
   if (!$('partsSheet').hidden) return closeSheets();
   renderTree();
   openSheet('partsSheet');
@@ -678,6 +679,15 @@ $('libList').addEventListener('click', async (e) => {
 
 // ---------- layout: phone / split / stack (iPhone Duo folded, open landscape, open upright or half-folded) ----------
 let lastSize = null;
+let naturalLayout = 'phone'; // what the screen shape calls for; the list can still be hidden on wide screens
+let paneOpen = true;
+try { paneOpen = localStorage.getItem('facet.paneOpen') !== '0'; } catch (e) { /* storage blocked */ }
+function setPaneOpen(open) {
+  paneOpen = open;
+  try { localStorage.setItem('facet.paneOpen', open ? '1' : '0'); } catch (e) { /* storage blocked */ }
+  applyLayout();
+}
+$('paneCollapse').onclick = () => setPaneOpen(false);
 function foldSegments() {
   try {
     const s = window.viewport && window.viewport.segments;
@@ -692,6 +702,9 @@ function applyLayout() {
   if (segs) mode = Math.abs(segs[0].top - segs[1].top) < 1 ? 'split' : 'stack';
   else if (w >= 640 && w > h * 1.15) mode = 'split';
   else if (w >= 600 && h >= 760 && h > w) mode = 'stack';
+  naturalLayout = mode;
+  if (mode !== 'phone' && !paneOpen) mode = 'phone';
+  $('partsBtn').title = naturalLayout !== 'phone' ? 'Show parts list' : '';
   // where the browser reports the fold, put the pane exactly on one side of it
   if (mode === 'split') root.style.setProperty('--pane-w', segs ? `${Math.round(segs[0].width)}px` : `${Math.round(Math.min(380, Math.max(300, w * 0.34)))}px`);
   if (mode === 'stack') root.style.setProperty('--pane-h', segs ? `${Math.round(h - segs[1].top)}px` : '46%');

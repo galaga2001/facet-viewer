@@ -278,6 +278,15 @@
   :root[data-layout="split"] #partsBtn, :root[data-layout="stack"] #partsBtn,
   :root[data-layout="split"] #partsSheet [data-close], :root[data-layout="stack"] #partsSheet [data-close] { display: none; }
 
+  /* hide / show the docked parts list */
+  #paneCollapse { display: none; }
+  :root[data-layout="split"] #paneCollapse, :root[data-layout="stack"] #paneCollapse { display: grid; }
+  :root[data-layout="stack"] #paneCollapse svg { transform: rotate(-90deg); }
+  /* list hidden on a wide screen: phone layout, but keep the part card and tool panel to a readable width */
+  @media (min-width: 640px) {
+    :root[data-layout="phone"] .card { right: auto; width: 400px; }
+  }
+
   :root[data-layout="split"] .top { position: static; padding-right: 12px; pointer-events: auto; }
   :root[data-layout="split"] .head-actions { gap: 6px; }
   @media (max-height: 520px) {
@@ -477,6 +486,7 @@
       <div class="sheet-head">
         <div><h2>Parts</h2><div class="sheet-sub" id="partCount"></div></div>
         <button class="icon-btn" type="button" data-close aria-label="Close parts list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <button class="icon-btn" type="button" id="paneCollapse" aria-label="Hide parts list" title="Hide parts list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 6l-6 6 6 6M19 6l-6 6 6 6"/></svg></button>
       </div>
       <input class="search" id="partSearch" type="search" placeholder="Search by name or description" autocomplete="off" enterkeyhint="search">
       <ul class="list" id="partList"></ul>
