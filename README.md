@@ -6,6 +6,12 @@ Opens real `.SLDPRT` / `.SLDASM` files directly on the phone. No SOLIDWORKS, no 
 - `app/` — the web app (no build step). `index.html` + `app.js` (UI) + `viewer.js` (three.js 3D view) + `swfile.js` (SOLIDWORKS file reader). `samples/` holds the Tricorder assembly used as the opening sample.
 - `proof/` — the original Python decoders and renders that proved the format (2026-12-04).
 
+## Live site
+https://galaga2001.github.io/facet-viewer/ — public repo https://github.com/galaga2001/facet-viewer.
+Every push to `main` redeploys (`.github/workflows/pages.yml` wraps `app/index.html` with a doctype and publishes `app/`).
+After changing app files, bump `VERSION` in `app/sw.js` so installed phones pick up the update.
+The same `app/` also publishes as a claude.ai artifact (that host adds its own page skeleton).
+
 ## Run locally
 `python -m http.server 8765 --directory app` then open http://localhost:8765 (also in `.claude/launch.json` as `facet-viewer`).
 
