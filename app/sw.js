@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v4';
+const VERSION = 'facet-v5';
 const SHELL = [
   './',
   'index.html',
@@ -7,7 +7,7 @@ const SHELL = [
   'viewer.js',
   'swfile.js',
   'manifest.webmanifest',
-  'icons/apple-touch-icon.png',
+  'apple-touch-icon.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'samples/TR-A-000_Tricorder.b64.txt',
