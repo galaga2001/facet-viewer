@@ -47,6 +47,12 @@ Robert wants to manipulate a mated assembly the way SOLIDWORKS does, not this pe
 - Move follows mates (Views > Move > Mates: Follow / Ignore): coincident/distance planes block sliding off and tilting, concentric keeps the part on its axis, limit distance/angle stop at the range (signed, so a part can't pass through), lock holds it, the first part is fixed. Each part moves alone with the others held still. Checked on `proof/mates/MT-000` (built by `build_mate_test.py`) and VCNC-200 Y axis (27 mates incl. "Y position" 0..457 mm).
 - Not yet: moving a subassembly as one, mates to parts inside subassemblies, gear/cam/slot/width and other mechanical mates (listed as "not followed yet"), chains (moving one part dragging its mated neighbours).
 
+## Print bridge (home PC) — `bridge/`
+Goal: start Bambu prints from the phone while the printer stays in cloud mode. The bridge runs on the always-on PC next to Bambu Studio.
+- `test_sd_upload.py --auto` (proven 2026-12-04): finds the printer by SSDP, uses the access code Bambu Studio saved, reads status over LAN MQTT (read only), uploads to the SD card over FTPS 990. Prints are then started from Bambu Handy's SD list.
+- `facet_bridge.py` step 1, slicing (2026-12-05): `python facet_bridge.py slice model.3mf [--process ..] [--filament .. per AMS slot] [--bed ..] [--set key=value]` → `.gcode.3mf` + time / grams / plate picture. `presets` lists what fits the printer. Uses Bambu Studio's own command-line slicer (2.x) with presets from `%APPDATA%/BambuStudio` (`system/BBL` + `user/<id>`), flattened through `inherits` and `include`. The slicer pairs printer and process by base preset: a built-in preset must be passed as `from: system`, a user one with `inherits` = its built-in base (else exit −17 "not compatible"). Defaults = Robert's P1S ABS setup (0.20mm Strength, PolyLite ABS, Textured PEI, top ironing). Checked on a test block, Robert's own presets and a 3MF exported by the app.
+- Next: HTTP service with phone pairing (QR) over Tailscale, AMS slots read from the printer's status, upload of the sliced plate, then the app's Print screen.
+
 ## iPhone Duo layouts (2026-12-04)
 Duo screens: closed 466×678 pt (DPR 3); open 951×669 landscape with the fold running top to bottom, or 669×951 upright with the fold as a horizontal band.
 `app.js applyLayout()` picks one of three layouts (`<html data-layout>`):
