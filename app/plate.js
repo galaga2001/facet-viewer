@@ -186,34 +186,89 @@ export class PlateEditor {
     it.group.updateMatrixWorld(true);
   }
 
-  // shelf packing, biggest first, the whole group centred on the plate
+  // Shelf packing, biggest first, from the front of the plate, keeping the kept-clear corner free.
+  // Whatever fits is centred on the plate; what doesn't is parked beside it (not sliced).
   arrange() {
+    const S = this.size;
+    const exX = this.exclude ? Math.max(...this.exclude.map((p) => p[0])) + GAP : 0;
+    const exY = this.exclude ? Math.max(...this.exclude.map((p) => p[1])) + GAP : 0;
     const order = this.items.map((it, i) => i).sort((a, b) => this._area(this.items[b]) - this._area(this.items[a]));
-    const rows = [];
-    let row = { y: 0, h: 0, w: 0, list: [] };
-    for (const i of order) {
-      const bb = this._bounds(this.items[i], 0, 0);
-      const w = bb.maxX - bb.minX, h = bb.maxY - bb.minY;
-      if (row.list.length && row.w + GAP + w > this.size) { rows.push(row); row = { y: row.y + row.h + GAP, h: 0, w: 0, list: [] }; }
-      const x0 = row.list.length ? row.w + GAP : 0;
-      row.list.push({ i, x0, h, bb });
-      row.w = x0 + w;
-      row.h = Math.max(row.h, h);
-    }
-    rows.push(row);
-    const totalH = rows[rows.length - 1].y + rows[rows.length - 1].h;
-    for (const r of rows) {
-      const left = (this.size - r.w) / 2;
-      const top = (this.size + totalH) / 2 - r.y;
-      for (const { i, x0, h, bb } of r.list) {
+    // Skyline bottom-left packing: each part (its footprint rectangle, also tried turned 90°) goes
+    // where it sits lowest, then furthest left. The kept-clear corner starts as a step in the skyline.
+    const pack = (list, width, height, x0, y0, avoid) => {
+      let sky = avoid ? [{ x: 0, y: exY, w: exX }, { x: exX, y: 0, w: width - exX }] : [{ x: 0, y: 0, w: width }];
+      const placed = [], left = [];
+      const fit = (w, h) => {
+        let best = null;
+        for (let s = 0; s < sky.length; s++) {
+          const x = sky[s].x;
+          if (x + w > width + 1e-6) break;
+          let y = 0;
+          for (let k = s; k < sky.length && sky[k].x < x + w - 1e-6; k++) y = Math.max(y, sky[k].y);
+          if (y + h > height + 1e-6) continue;
+          if (!best || y < best.y - 1e-6 || (Math.abs(y - best.y) < 1e-6 && x < best.x)) best = { x, y };
+        }
+        return best;
+      };
+      const add = (x, y, w, h) => {
+        const out = [];
+        for (const seg of sky) {
+          const a = seg.x, b = seg.x + seg.w;
+          if (b <= x || a >= x + w) { out.push(seg); continue; }
+          if (a < x) out.push({ x: a, y: seg.y, w: x - a });
+          if (b > x + w) out.push({ x: x + w, y: seg.y, w: b - (x + w) });
+        }
+        out.push({ x, y: y + h, w });
+        out.sort((p, q) => p.x - q.x);
+        sky = out.reduce((m, seg) => {
+          const last = m[m.length - 1];
+          if (last && Math.abs(last.y - seg.y) < 1e-6 && Math.abs(last.x + last.w - seg.x) < 1e-6) last.w += seg.w;
+          else m.push({ ...seg });
+          return m;
+        }, []);
+      };
+      for (const i of list) {
         const it = this.items[i];
-        it.x = left + x0 - bb.minX;
-        it.y = top - r.h + (r.h - h) / 2 - bb.minY;
-        this._place(it);
+        const tries = [0, 90].map((turn) => {
+          const bb = this._boundsTurned(it, turn);
+          const w = bb.maxX - bb.minX + GAP, h = bb.maxY - bb.minY + GAP;
+          return { turn, bb, w, h, at: fit(w, h) };
+        }).filter((t) => t.at);
+        if (!tries.length) { left.push(i); continue; }
+        tries.sort((p, q) => p.at.y + p.h - (q.at.y + q.h) || p.at.x - q.at.x);
+        const t = tries[0];
+        add(t.at.x, t.at.y, t.w, t.h);
+        if (t.turn) it.rot = (it.rot + 90) % 360;
+        placed.push({ i, x: x0 + t.at.x - t.bb.minX, y: y0 + t.at.y - t.bb.minY, bb: t.bb });
+      }
+      return { placed, left };
+    };
+    const { placed, left } = pack(order, S, S, 0, 0, !!this.exclude);
+    // centre what fits, unless that would push something into the kept-clear corner
+    if (placed.length) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const p of placed) {
+        minX = Math.min(minX, p.x + p.bb.minX); maxX = Math.max(maxX, p.x + p.bb.maxX);
+        minY = Math.min(minY, p.y + p.bb.minY); maxY = Math.max(maxY, p.y + p.bb.maxY);
+      }
+      const dx = (S - (maxX - minX)) / 2 - minX, dy = (S - (maxY - minY)) / 2 - minY;
+      for (const p of placed) { this.items[p.i].x = p.x + dx; this.items[p.i].y = p.y + dy; }
+      if (this.items.some((it, i) => placed.some((p) => p.i === i) && this._hitsExclude(it))) {
+        for (const p of placed) { this.items[p.i].x = p.x; this.items[p.i].y = p.y; }
       }
     }
+    // the rest waits beside the plate, on the right
+    const parked = pack(left, S * 0.9, Infinity, S + 24, 0, false);
+    for (const p of parked.placed) { this.items[p.i].x = p.x; this.items[p.i].y = p.y; }
+    for (const it of this.items) this._place(it);
     this.draw();
     this.onChange();
+  }
+
+  // parts fully on the plate (the ones that get sliced)
+  onPlate() {
+    const off = new Set(this.problems().filter((p) => p.why === 'off the plate').map((p) => p.it));
+    return this.items.filter((it) => !off.has(it));
   }
 
   rotateSelected(deg) {
@@ -227,6 +282,92 @@ export class PlateEditor {
 
   // next tap on a face lays that face on the plate
   setLayMode(on) { this.layMode = !!on; this.onChange(); }
+
+  // every part onto its biggest flat face, squared to the plate edges, then arranged
+  layAllFlat() {
+    for (const it of this.items) {
+      const n = this._bestDown(it);
+      if (n) it.tilt.makeRotationFromQuaternion(new THREE.Quaternion().setFromUnitVectors(n, DOWN));
+      else it.tilt.identity();
+      this._shape(it);
+      it.rot = this._squareYaw(it);
+    }
+    this.layMode = false;
+    this.arrange();
+  }
+
+  // The direction (in the part's model-on-plate frame) whose flat face gives the most contact with
+  // the plate. A face only counts if it lies on the part's outermost plane in that direction.
+  _bestDown(it) {
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), e = new THREE.Vector3(), n = new THREE.Vector3();
+    const tris = []; // [nx, ny, nz, area, cx, cy, cz]
+    const verts = [];
+    const buckets = new Map();
+    for (const body of it.bodies) {
+      const p = body.mesh.positions, idx = body.mesh.indices;
+      const w = new Float32Array(p.length);
+      for (let i = 0; i < p.length; i += 3) {
+        a.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(body.m);
+        w[i] = a.x; w[i + 1] = a.y; w[i + 2] = a.z;
+      }
+      verts.push(w);
+      for (let t = 0; t < idx.length; t += 3) {
+        a.fromArray(w, idx[t] * 3); b.fromArray(w, idx[t + 1] * 3); c.fromArray(w, idx[t + 2] * 3);
+        n.subVectors(b, a).cross(e.subVectors(c, a));
+        const len = n.length();
+        if (len < 1e-9) continue;
+        const area = len / 2;
+        n.divideScalar(len);
+        tris.push(n.x, n.y, n.z, area, (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3, (a.z + b.z + c.z) / 3);
+        const key = `${Math.round(n.x * 25)},${Math.round(n.y * 25)},${Math.round(n.z * 25)}`;
+        const k = buckets.get(key) || { area: 0, x: 0, y: 0, z: 0 };
+        k.area += area; k.x += n.x * area; k.y += n.y * area; k.z += n.z * area;
+        buckets.set(key, k);
+      }
+    }
+    const cands = [...buckets.values()].sort((p, q) => q.area - p.area).slice(0, 24);
+    let best = null;
+    for (const k of cands) {
+      const dir = new THREE.Vector3(k.x, k.y, k.z).normalize();
+      let hi = -Infinity, lo = Infinity;
+      for (const w of verts) {
+        for (let i = 0; i < w.length; i += 3) {
+          const d = w[i] * dir.x + w[i + 1] * dir.y + w[i + 2] * dir.z;
+          if (d > hi) hi = d;
+          if (d < lo) lo = d;
+        }
+      }
+      let contact = 0;
+      for (let t = 0; t < tris.length; t += 7) {
+        if (tris[t] * dir.x + tris[t + 1] * dir.y + tris[t + 2] * dir.z < 0.996) continue;
+        const d = tris[t + 4] * dir.x + tris[t + 5] * dir.y + tris[t + 6] * dir.z;
+        if (hi - d < 0.15) contact += tris[t + 3];
+      }
+      const height = hi - lo;
+      // more contact wins; within 5 %, the lower (steadier) pose wins
+      if (!best || contact > best.contact * 1.05 || (contact > best.contact * 0.95 && height < best.height)) best = { dir, contact, height };
+    }
+    return best && best.contact > 0 ? best.dir : null;
+  }
+
+  // turn so the footprint's smallest bounding rectangle lines up with the plate edges
+  _squareYaw(it) {
+    const p = it.outline;
+    let bestA = Infinity, bestDeg = 0;
+    for (let i = 0; i < p.length; i++) {
+      const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length];
+      const th = Math.atan2(y2 - y1, x2 - x1), c = Math.cos(-th), s = Math.sin(-th);
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (const [x, y] of p) {
+        const rx = x * c - y * s, ry = x * s + y * c;
+        if (rx < minX) minX = rx; if (rx > maxX) maxX = rx; if (ry < minY) minY = ry; if (ry > maxY) maxY = ry;
+      }
+      const area = (maxX - minX) * (maxY - minY);
+      // long side along X (rows pack better), so add 90° when the rectangle is taller than wide
+      if (area < bestA - 1e-6) { bestA = area; bestDeg = (-th * 180) / Math.PI + (maxY - minY > maxX - minX ? 90 : 0); }
+    }
+    return ((Math.round(bestDeg * 10) / 10) % 360 + 360) % 360;
+  }
 
   // back to the way the part sits in the model
   resetTilt() {
@@ -271,7 +412,7 @@ export class PlateEditor {
   // bodies with their final plate matrices (mm, Z up), for export.js to3MF(…, { placed: true })
   placedBodies() {
     const out = [];
-    for (const it of this.items) {
+    for (const it of this.onPlate()) {
       const place = new THREE.Matrix4().makeTranslation(it.x, it.y, 0)
         .multiply(new THREE.Matrix4().makeRotationZ((it.rot * Math.PI) / 180))
         .multiply(it.base).multiply(it.tilt);
@@ -295,6 +436,15 @@ export class PlateEditor {
   }
 
   _area(it) { const b = this._bounds(it, 0, 0); return (b.maxX - b.minX) * (b.maxY - b.minY); }
+
+  // footprint bounds at the origin if the part were turned a further `turn` degrees
+  _boundsTurned(it, turn) {
+    const r0 = it.rot;
+    it.rot = (r0 + turn) % 360;
+    const b = this._bounds(it, 0, 0);
+    it.rot = r0;
+    return b;
+  }
 
   _hitsExclude(it) {
     const ex = this.exclude;

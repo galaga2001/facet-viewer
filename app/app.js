@@ -717,18 +717,26 @@ function syncPlateUI() {
   const tilted = it && !it.tilt.equals(new THREE.Matrix4());
   $('plateUpright').hidden = !tilted;
   const bad = plateEd.problems();
+  const off = bad.filter((p) => p.why === 'off the plate').length;
+  const corner = bad.filter((p) => p.why !== 'off the plate');
+  const total = plateEd.items.length;
+  const msgs = [];
+  if (off) msgs.push(off === total ? (total === 1 ? 'The part is off the plate: drag it on.' : 'No part is on the plate yet.')
+    : `${total - off} of ${total} parts are on the plate and will be sliced; ${off} ${off === 1 ? 'waits' : 'wait'} beside it.`);
+  if (corner.length) msgs.push(`${corner.length === 1 ? corner[0].it.name : `${corner.length} parts`} ${corner.length === 1 ? 'is' : 'are'} in the front-left corner the printer keeps clear.`);
   $('plateNote').textContent = plateEd.layMode
     ? 'Tap the face that should sit on the plate.'
-    : bad.length
-      ? `${bad.length === 1 ? bad[0].it.name : `${bad.length} parts`} ${bad.length === 1 ? 'is' : 'are'} ${bad[0].why}. Drag ${bad.length === 1 ? 'it' : 'them'} onto the plate${plateEd.items.length > 1 ? ' or tap Arrange' : ''}.`
+    : msgs.length ? msgs.join(' ')
       : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}${tilted ? ' · laid flat' : ''}`
         : 'Drag a part to move it. Drag empty space to look around, pinch to zoom.';
+  $('prSlice').disabled = !pr.presets || off === total;
   if (document.documentElement.dataset.printing && layout !== 'phone') sizePlate();
 }
 for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; $('prResult').hidden = true; buildPlate(); };
 $('plateRot').onclick = () => plateEd.rotateSelected(90);
 $('plateArrange').onclick = () => plateEd.arrange();
 $('plateLay').onclick = () => plateEd.setLayMode(!plateEd.layMode);
+$('plateFlatAll').onclick = () => plateEd.layAllFlat();
 $('plateUpright').onclick = () => plateEd.resetTilt();
 for (const x of document.querySelectorAll('[data-pview]')) x.onclick = () => {
   plateEd.view(x.dataset.pview);
@@ -740,6 +748,10 @@ function placePlate() {
   const root = document.documentElement;
   if (open) root.dataset.printing = '1'; else delete root.dataset.printing;
   if (bridge()) root.dataset.paired = '1'; else delete root.dataset.paired;
+  // opening / closing Print on a wide screen with the parts list hidden changes the layout itself
+  const want = open && naturalLayout !== 'phone' && !!bridge();
+  if (!layoutBusy && want && layout === 'phone') { applyLayout(); return; }
+  if (!layoutBusy && !open && layout !== 'phone' && !paneOpen) { applyLayout(); return; }
   const docked = open && layout !== 'phone' && !!bridge();
   const block = $('plateBlock');
   if (docked && block.parentElement !== $('plateStage')) $('plateStage').append(block);
@@ -1144,8 +1156,8 @@ $('libList').addEventListener('click', async (e) => {
 
 // ---------- layout: phone / split / stack (iPhone Duo folded, open landscape, open upright or half-folded) ----------
 let lastSize = null;
-let naturalLayout = 'phone'; // what the screen shape calls for; the list can still be hidden on wide screens
-let paneOpen = true;
+var naturalLayout = 'phone'; // what the screen shape calls for; the list can still be hidden on wide screens
+var paneOpen = true;
 try { paneOpen = localStorage.getItem('facet.paneOpen') !== '0'; } catch (e) { /* storage blocked */ }
 function setPaneOpen(open) {
   paneOpen = open;
@@ -1159,7 +1171,12 @@ function foldSegments() {
     return s && s.length === 2 ? s : null;
   } catch (e) { return null; }
 }
+var layoutBusy = false;
 function applyLayout() {
+  layoutBusy = true;
+  try { layoutNow(); } finally { layoutBusy = false; }
+}
+function layoutNow() {
   const w = window.innerWidth, h = window.innerHeight;
   const root = document.documentElement;
   const segs = foldSegments();
@@ -1168,11 +1185,16 @@ function applyLayout() {
   else if (w >= 640 && w > h * 1.15) mode = 'split';
   else if (w >= 600 && h >= 760 && h > w) mode = 'stack';
   naturalLayout = mode;
-  if (mode !== 'phone' && !paneOpen) mode = 'phone';
+  // the Print screen always uses both halves of an open foldable, even with the parts list hidden
+  const printing = !$('printSheet').hidden && !!bridge();
+  if (mode !== 'phone' && !paneOpen && !printing) mode = 'phone';
   $('partsBtn').title = naturalLayout !== 'phone' ? 'Show parts list' : '';
-  // where the browser reports the fold, put the pane exactly on one side of it
-  if (mode === 'split') root.style.setProperty('--pane-w', segs ? `${Math.round(segs[0].width)}px` : `${Math.round(Math.min(380, Math.max(300, w * 0.34)))}px`);
-  if (mode === 'stack') root.style.setProperty('--pane-h', segs ? `${Math.round(h - segs[1].top)}px` : '46%');
+  // Where the browser reports the fold, put the pane exactly on one side of it. Safari doesn't report
+  // it, so a foldable-sized window (open iPhone Duo: 951 × 669 / 669 × 951) is split in exact halves,
+  // one per screen; tablets and desktops keep a narrower pane.
+  const foldable = Math.max(w, h) <= 1100 && Math.min(w, h) >= 560;
+  if (mode === 'split') root.style.setProperty('--pane-w', segs ? `${Math.round(segs[0].width)}px` : foldable ? `${Math.floor(w / 2)}px` : `${Math.round(Math.min(380, Math.max(300, w * 0.34)))}px`);
+  if (mode === 'stack') root.style.setProperty('--pane-h', segs ? `${Math.round(h - segs[1].top)}px` : foldable ? `${Math.floor(h / 2)}px` : '46%');
 
   const changed = mode !== layout;
   if (changed) {
