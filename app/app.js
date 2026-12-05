@@ -7,6 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
+const APP_VERSION = 'v19'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types
@@ -1259,5 +1260,17 @@ loadSample();
 
 // offline support and home-screen install on the hosted app (not inside claude.ai)
 if (topLevel && 'serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    // a Home Screen app is resumed, not reloaded: look for a new version whenever it comes back
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch(() => {});
+  let controlled = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!controlled) { controlled = true; return; } // first install: nothing new to show
+    $('updateToast').hidden = false; // new version took over: offer a reload (keeps whatever is open until tapped)
+  });
 }
+$('updateToast').onclick = () => location.reload();
+$('appVersion').textContent = APP_VERSION;

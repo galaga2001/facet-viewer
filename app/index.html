@@ -417,6 +417,7 @@
   }
   :root[data-layout="stack"] .tool-panel { bottom: calc(var(--pane-h) + 12px); }
 
+  .toast.update-toast { z-index: 11; text-align: left; font: inherit; font-size: 14px; background: var(--accent); color: var(--accent-ink, #fff); cursor: pointer; }
   .toast {
     position: absolute; z-index: 10; left: 50%; transform: translateX(-50%);
     top: calc(110px + env(safe-area-inset-top, 0px)); width: min(440px, calc(100% - 32px));
@@ -749,7 +750,7 @@
 
   <section class="sheet" id="libSheet" hidden aria-label="Recent files">
     <div class="sheet-head">
-      <div><h2>Recent</h2><div class="sheet-sub">Kept on this device only</div></div>
+      <div><h2>Recent</h2><div class="sheet-sub">Kept on this device only · Facet <span id="appVersion"></span></div></div>
       <button class="icon-btn" type="button" data-close aria-label="Close recent files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
     <p class="lib-note" id="libEmpty">Files you open appear here. To open an assembly, pick the .SLDASM on its own, add its .SLDPRT files for part properties, or pick a Pack and Go .zip. STEP, IGES, STL, OBJ and 3MF files open too.</p>
@@ -757,6 +758,7 @@
   </section>
 
   <div class="toast" id="toast" role="status" hidden></div>
+  <button class="toast update-toast" id="updateToast" type="button" hidden>Facet has been updated. Tap to reload.</button>
   <div class="busy" id="busy" hidden><div class="spinner"></div><p id="busyText"></p></div>
   <div class="drop" id="drop" hidden>Drop CAD or 3D files to open</div>
 </div>
