@@ -20,6 +20,7 @@ import hmac
 import html
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -48,6 +49,7 @@ LOG = DATA / 'bridge.log'
 INSTALL_DIR = DATA / 'app'
 STARTUP = Path(os.environ.get('APPDATA', '')) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / 'Startup' / 'Facet bridge.vbs'
 PAIR_MINUTES = 10
+IDLE_STATES = {'IDLE', 'FINISH', 'FAILED'}  # the printer only takes files / jobs in these states
 MAX_UPLOAD = 200 * 1024 * 1024
 KEEP_JOBS = 20
 
@@ -339,6 +341,10 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if verb == 'POST' and path == '/api/slice':
                 return self._slice(q, dev)
+            if verb == 'POST' and path.startswith('/api/jobs/') and path.endswith('/send'):
+                return self._send_job(path.split('/')[3], dev)
+            if verb == 'POST' and path.startswith('/api/jobs/') and path.endswith('/start'):
+                return self._start_job(path.split('/')[3], q, dev)
             if verb == 'GET' and path.startswith('/api/jobs/'):
                 return self._job_file(path)
             if verb == 'DELETE' and path == '/api/device':
@@ -433,6 +439,90 @@ class Handler(BaseHTTPRequestHandler):
         log(f'sliced {name} for "{dev["name"]}": ' + ', '.join(f'{fb.fmt_time(p["seconds"])} {p["grams"]} g' for p in r['plates']))
         prune_jobs()
         return self._send(200, info)
+
+    # ---- to the printer: copy to the SD card, then (separately) ask it to start
+
+    def _job(self, job):
+        if not job or not all(c.isalnum() or c == '-' for c in job):
+            return None, None
+        jdir = JOBS / job
+        try:
+            return jdir, json.loads((jdir / 'job.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None, None
+
+    def _ready_printer(self):
+        """(printer, report) for the first printer, read fresh; or (None, error message)."""
+        import test_sd_upload as bambu
+        printers = sorted(self.server.watch.printers.values(), key=lambda p: p.get('name', ''))
+        if not printers:
+            return None, 'No printer has been seen on the network yet.'
+        p = printers[0]
+        self.server.status.cache.pop(p['serial'], None)  # never act on an old reading
+        st = self.server.status.get(p)
+        if 'error' in st:
+            return None, st['error']
+        state = (st['report'] or {}).get('gcode_state')
+        if state not in IDLE_STATES:
+            what = {'RUNNING': 'printing', 'PAUSE': 'paused', 'PREPARE': 'getting ready to print'}.get(state, f'busy ({state})')
+            return None, f'The printer is {what}. Try again when it has finished.'
+        code = bambu.saved_codes().get(p['serial'])
+        return {**p, 'code': code}, st['report']
+
+    def _send_job(self, job, dev):
+        import test_sd_upload as bambu
+        jdir, info = self._job(job)
+        if not info:
+            return self._err(404, 'That sliced plate is no longer on the PC. Slice it again.')
+        p, rep = self._ready_printer()
+        if not p:
+            return self._err(409, rep)
+        stem = re.sub(r'[^A-Za-z0-9_-]+', '_', os.path.splitext(info.get('name') or 'facet')[0]).strip('_')[:48] or 'facet'
+        remote = f'{stem}_{job[-6:]}.gcode.3mf'
+        try:
+            bambu.upload_file(p['ip'], p['code'], (jdir / 'plate.gcode.3mf').read_bytes(), remote)
+        except Exception as e:  # noqa: BLE001
+            log(f'upload to the printer failed: {e}')
+            return self._err(502, f'Copying to the printer failed: {e}')
+        info['sent'] = {'file': remote, 'serial': p['serial'], 'at': time.time()}
+        (jdir / 'job.json').write_text(json.dumps(info, indent=1), encoding='utf-8')
+        log(f'sent {remote} to {p.get("name")} for "{dev["name"]}"')
+        return self._send(200, {'ok': True, 'file': remote, 'printer': p.get('name')})
+
+    def _start_job(self, job, q, dev):
+        import test_sd_upload as bambu
+        jdir, info = self._job(job)
+        if not info or not info.get('sent'):
+            return self._err(409, 'Send the plate to the printer first.')
+        p, rep = self._ready_printer()
+        if not p:
+            return self._err(409, rep)
+        tray = int((q.get('tray') or ['-1'])[0])
+        remote = info['sent']['file']
+        plate = (info.get('plates') or [{}])[0].get('index', 1)
+        payload = {'print': {
+            'sequence_id': str(int(time.time()) % 100000), 'command': 'project_file',
+            'param': f'Metadata/plate_{plate}.gcode', 'url': f'file:///sdcard/{remote}', 'file': remote, 'md5': '',
+            'project_id': '0', 'profile_id': '0', 'task_id': '0', 'subtask_id': '0',
+            'subtask_name': os.path.splitext(os.path.splitext(remote)[0])[0],
+            'timelapse': False, 'bed_type': 'auto', 'bed_levelling': True, 'flow_cali': False,
+            'vibration_cali': False, 'layer_inspect': False,
+            'use_ams': 0 <= tray < 254, 'ams_mapping': [tray] if 0 <= tray < 254 else [],
+        }}
+        ok, reports = bambu.send_command(p['ip'], p['serial'], p['code'], payload, wait=12)
+        if not ok:
+            return self._err(502, 'The printer refused the connection.')
+        answer = next((r for r in reports if r.get('command') == 'project_file'), None)
+        states = [r.get('gcode_state') for r in reports if r.get('gcode_state')]
+        started = any(s in ('PREPARE', 'RUNNING', 'SLICING') for s in states) or (answer or {}).get('result', '').lower() == 'success'
+        log(f'start {remote} for "{dev["name"]}": answer={answer and {k: answer.get(k) for k in ("result", "reason")}} states={states[-3:]}')
+        if started:
+            info['started'] = time.time()
+            (jdir / 'job.json').write_text(json.dumps(info, indent=1), encoding='utf-8')
+            return self._send(200, {'ok': True, 'printer': p.get('name')})
+        reason = (answer or {}).get('reason') or (answer or {}).get('result') or 'no answer'
+        return self._send(200, {'ok': False, 'reason': reason, 'file': remote,
+                                'hint': f'Start it in Bambu Handy: Printer > SD card > {remote}.'})
 
     def _job_file(self, path):
         parts = path.split('/')

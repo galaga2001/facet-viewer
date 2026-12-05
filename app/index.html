@@ -197,6 +197,9 @@
   .pov-seg button { height: 26px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 500; color: var(--pov-ink); background: transparent; }
   .pov-seg button[aria-pressed="true"], .pov-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 88%, transparent); color: #fff; }
   .pov-btn:disabled { opacity: 0.4; }
+  .pov-icon { width: 30px; padding: 0; font-size: 18px; line-height: 1; display: grid; place-items: center; }
+  #plateTabs button { min-width: 30px; padding: 0 9px; }
+  #plateTabs::before { content: "Plate"; align-self: center; padding: 0 4px 0 9px; font-size: 12px; color: var(--pov-ink); opacity: 0.7; }
   .pov-btn:active, .pov-seg button:active { background: color-mix(in srgb, var(--accent) 25%, transparent); }
   #plateNote {
     margin: 0 0 6px; max-width: 100%; padding: 3px 10px; border-radius: 999px; text-align: center;
@@ -731,15 +734,21 @@
           <button type="button" class="seg-btn" data-pscope="model" aria-pressed="false">Whole model</button>
         </div>
       </div>
+      <div class="tp-row" id="plateModeRow">
+        <span class="tp-label">Parts</span>
+        <div class="seg" role="group" aria-label="Assembly on the plate" id="plateMode">
+          <button type="button" class="seg-btn" data-ptog="1" aria-pressed="true">As assembled</button>
+          <button type="button" class="seg-btn" data-ptog="0" aria-pressed="false">Separate</button>
+        </div>
+      </div>
       <div id="plateHome"></div>
       <div id="plateBlock">
         <canvas id="plateCv" aria-label="Build plate in 3D. Drag a part to slide it, drag empty space to look around, pinch to zoom, hold a part and twist a second finger to turn it."></canvas>
         <!-- buttons float over the plate view: see-through pills around the edges -->
         <div class="pov pov-tl">
-          <div class="pov-seg" role="group" aria-label="Assembly on the plate" id="plateMode">
-            <button type="button" data-ptog="1" aria-pressed="true">Assembled</button>
-            <button type="button" data-ptog="0" aria-pressed="false">Separate</button>
-          </div>
+          <div class="pov-seg" role="group" aria-label="Plates" id="plateTabs"></div>
+          <button type="button" class="pov-btn pov-icon" id="plateAdd" aria-label="Add a plate" title="Add a plate">+</button>
+          <button type="button" class="pov-btn pov-icon" id="plateDel" aria-label="Remove this plate" title="Remove this plate">−</button>
         </div>
         <div class="pov pov-tr">
           <div class="pov-seg" role="group" aria-label="View">
@@ -749,11 +758,16 @@
         </div>
         <div class="pov pov-b">
           <p id="plateNote"></p>
+          <div class="pov-row" id="partTools">
+            <button type="button" class="pov-btn" id="plateSpin" aria-pressed="false">Rotate</button>
+            <button type="button" class="pov-btn" id="plateRot">Turn 90°</button>
+            <button type="button" class="pov-btn" id="plateTipX">Tip forward</button>
+            <button type="button" class="pov-btn" id="plateTipY">Tip sideways</button>
+            <button type="button" class="pov-btn" id="plateUpright">Reset</button>
+          </div>
           <div class="pov-row">
             <button type="button" class="pov-btn" id="plateFlatAll">Lay all flat</button>
-            <button type="button" class="pov-btn" id="plateLay" aria-pressed="false">Lay flat</button>
-            <button type="button" class="pov-btn" id="plateRot">Turn 90°</button>
-            <button type="button" class="pov-btn" id="plateUpright">As modelled</button>
+            <button type="button" class="pov-btn" id="plateLay" aria-pressed="false">Face down</button>
             <button type="button" class="pov-btn" id="plateArrange">Arrange</button>
           </div>
         </div>
@@ -773,7 +787,11 @@
         <div><div class="pr-big" id="prTime"></div><div class="tp-foot" id="prUse"></div></div>
       </div>
       <p class="tp-foot" id="prNote"></p>
-      <button class="btn primary exp-go" id="prSlice" type="button">Slice on my PC</button>
+      <div class="tp-row">
+        <button class="btn primary" id="prSlice" type="button">Slice on my PC</button>
+        <button class="btn primary" id="prSend" type="button" hidden>Send to printer</button>
+        <button class="btn primary" id="prStart" type="button" hidden>Start print</button>
+      </div>
       <button class="btn exp-go" id="prUnpair" type="button">Disconnect this phone</button>
     </div>
   </section>

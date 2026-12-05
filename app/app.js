@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v20'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v21'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types
@@ -698,7 +698,19 @@ async function pairWith(link) {
   } finally { busy(null); }
 }
 // build plate (top view; drag to move, two fingers or "Turn 90°" to turn)
-const plateEd = new PlateEditor($('plateCv'), { onChange: () => { $('prResult').hidden = true; syncPlateUI(); } });
+const plateEd = new PlateEditor($('plateCv'), { onChange: () => { if (pr.job && plateSig() !== pr.job.sig) clearJob(); syncPlateUI(); } });
+// what the active plate holds and how (a slice is only good for exactly this)
+function plateSig() {
+  const k = plateEd.active;
+  return JSON.stringify([k, plateEd.onPlate(k).map((it) => [it.name, it.x.toFixed(2), it.y.toFixed(2), it.rot, it.tilt.elements.map((v) => v.toFixed(4))])]);
+}
+// the sliced plate shown below belongs to one exact layout: any change on the plate drops it
+function clearJob() {
+  pr.job = null;
+  $('prResult').hidden = true;
+  $('prSend').hidden = true;
+  $('prStart').hidden = true;
+}
 pr.together = true;
 function buildPlate(force = true) {
   const { bodies } = exportBodies(pr.scope);
@@ -710,32 +722,50 @@ function buildPlate(force = true) {
 }
 function syncPlateUI() {
   const many = exportBodies(pr.scope).bodies.length > 1;
-  $('plateMode').hidden = !many;
+  $('plateModeRow').hidden = !many;
   for (const x of document.querySelectorAll('[data-ptog]')) x.setAttribute('aria-pressed', String((x.dataset.ptog === '1') === pr.together));
+  // plate tabs
+  const counts = plateEd.counts();
+  $('plateTabs').innerHTML = counts.map((n, i) => `<button type="button" data-plate="${i}" aria-pressed="${i === plateEd.active}" title="Plate ${i + 1}: ${n} part${n === 1 ? '' : 's'}">${i + 1}</button>`).join('');
+  $('plateDel').hidden = plateEd.plates < 2;
+  // part tools appear when a part is picked
   const it = plateEd.selected();
-  for (const id of ['plateRot', 'plateLay', 'plateUpright']) $(id).disabled = !it;
-  $('plateLay').setAttribute('aria-pressed', String(plateEd.layMode));
+  $('partTools').hidden = !it;
+  $('plateSpin').setAttribute('aria-pressed', String(plateEd.mode === 'rotate'));
+  $('plateLay').setAttribute('aria-pressed', String(plateEd.mode === 'face'));
   const tilted = it && !it.tilt.equals(new THREE.Matrix4());
-  $('plateUpright').hidden = !tilted;
+  $('plateUpright').disabled = !tilted;
   const bad = plateEd.problems();
   const off = bad.filter((p) => p.why === 'off the plate').length;
   const corner = bad.filter((p) => p.why !== 'off the plate');
-  const total = plateEd.items.length;
+  const here = counts[plateEd.active] || 0;
   const msgs = [];
-  if (off) msgs.push(off === total ? (total === 1 ? 'The part is off the plate: drag it on.' : 'No part is on the plate yet.')
-    : `${total - off} of ${total} parts are on the plate and will be sliced; ${off} ${off === 1 ? 'waits' : 'wait'} beside it.`);
+  if (off) msgs.push(`${off} part${off === 1 ? '' : 's'} ${off === 1 ? 'is' : 'are'} off the plates (tap Arrange).`);
   if (corner.length) msgs.push(`${corner.length === 1 ? corner[0].it.name : `${corner.length} parts`} ${corner.length === 1 ? 'is' : 'are'} in the front-left corner the printer keeps clear.`);
-  $('plateNote').textContent = plateEd.layMode
-    ? 'Tap the face that should sit on the plate.'
-    : msgs.length ? msgs.join(' ')
-      : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}${tilted ? ' · laid flat' : ''}`
-        : 'Drag a part to move it. Drag empty space to look around, pinch to zoom.';
-  $('prSlice').disabled = !pr.presets || off === total;
+  const hint = plateEd.mode === 'face' ? 'Tap the face that should sit on the plate.'
+    : plateEd.mode === 'rotate' ? (it ? `Drag to turn ${it.name} · ${Math.round(it.rot)}°` : 'Tap a part, then drag to turn it.')
+      : null;
+  $('plateNote').textContent = hint || (msgs.length ? msgs.join(' ')
+    : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}${tilted ? ' · re-oriented' : ''}`
+      : plateEd.plates > 1 ? `Plate ${plateEd.active + 1} of ${plateEd.plates} · ${here} part${here === 1 ? '' : 's'}`
+        : 'Drag a part to move it. Drag empty space to look around, pinch to zoom.');
+  $('prSlice').textContent = plateEd.plates > 1 ? `Slice plate ${plateEd.active + 1}` : 'Slice on my PC';
+  $('prSlice').disabled = !pr.presets || !here;
 }
-for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; $('prResult').hidden = true; buildPlate(); };
+for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; clearJob(); buildPlate(); };
+$('plateTabs').onclick = (e) => { const b = e.target.closest('[data-plate]'); if (b) plateEd.setActive(Number(b.dataset.plate)); };
+$('plateAdd').onclick = () => plateEd.addPlate();
+$('plateDel').onclick = () => {
+  const n = plateEd.counts()[plateEd.active];
+  if (n && !confirm(`Remove plate ${plateEd.active + 1}? Its ${n} part${n === 1 ? '' : 's'} will wait beside the plates until you tap Arrange.`)) return;
+  plateEd.removePlate();
+};
 $('plateRot').onclick = () => plateEd.rotateSelected(90);
+$('plateSpin').onclick = () => plateEd.setMode('rotate');
+$('plateTipX').onclick = () => plateEd.tipSelected('x');
+$('plateTipY').onclick = () => plateEd.tipSelected('y');
 $('plateArrange').onclick = () => plateEd.arrange();
-$('plateLay').onclick = () => plateEd.setLayMode(!plateEd.layMode);
+$('plateLay').onclick = () => plateEd.setMode('face');
 $('plateFlatAll').onclick = () => plateEd.layAllFlat();
 $('plateUpright').onclick = () => plateEd.resetTilt();
 for (const x of document.querySelectorAll('[data-pview]')) x.onclick = () => {
@@ -765,7 +795,7 @@ async function openPrint() {
   if (!model) return;
   setTool(null);
   pr.scope = selected ? 'part' : 'model';
-  $('prResult').hidden = true;
+  clearJob();
   openSheet('printSheet');
   placePlate();
   if (bridge()) buildPlate(false);
@@ -836,9 +866,9 @@ async function syncPrint() {
     if (!bridge()) syncPrint();
   }
 }
-for (const x of document.querySelectorAll('[data-pscope]')) x.onclick = () => { pr.scope = x.dataset.pscope; $('prResult').hidden = true; buildPlate(); syncPrint(); };
-for (const x of document.querySelectorAll('[data-psup]')) x.onclick = () => { pr.sup = x.dataset.psup; $('prResult').hidden = true; syncPrint(); };
-for (const id of ['prProcess', 'prFilament', 'prBed']) $(id).onchange = () => { $('prResult').hidden = true; if (id === 'prFilament') pr.filPicked = true; };
+for (const x of document.querySelectorAll('[data-pscope]')) x.onclick = () => { pr.scope = x.dataset.pscope; clearJob(); buildPlate(); syncPrint(); };
+for (const x of document.querySelectorAll('[data-psup]')) x.onclick = () => { pr.sup = x.dataset.psup; clearJob(); syncPrint(); };
+for (const id of ['prProcess', 'prFilament', 'prBed']) $(id).onchange = () => { clearJob(); if (id === 'prFilament') pr.filPicked = true; };
 $('printBtn').onclick = openPrint;
 $('pairGo').onclick = async () => { if (await pairWith($('pairLink').value.trim())) { $('pairLink').value = ''; pr.presets = null; syncPrint(); } };
 $('prUnpair').onclick = async () => {
@@ -849,31 +879,74 @@ $('prUnpair').onclick = async () => {
 };
 $('prSlice').onclick = async () => {
   const { name } = exportBodies(pr.scope);
-  const bodies = plateEd.placedBodies();
-  if (!bodies.length) { toast('Nothing to print: every part is hidden.'); return; }
+  const k = plateEd.active;
+  const bodies = plateEd.placedBodies(k);
+  if (!bodies.length) { toast('This plate is empty.'); return; }
   const fv = $('prFilament').value;
   const slot = fv.startsWith('ams:') ? pr.status?.printers[0]?.slots.find((s) => `ams:${s.tray}` === fv) : null;
-  const q = new URLSearchParams({ name: `${name}.3mf`, process: $('prProcess').value, filament: slot ? slot.preset : fv.slice(2), bed: $('prBed').value, arrange: '0' });
+  const label = plateEd.plates > 1 ? `${name}_plate${k + 1}` : name;
+  const q = new URLSearchParams({ name: `${label}.3mf`, process: $('prProcess').value, filament: slot ? slot.preset : fv.slice(2), bed: $('prBed').value, arrange: '0' });
   if (slot?.color) q.append('color', slot.color);
   q.append('set', `enable_support=${pr.sup}`);
   $('prSlice').disabled = true;
-  $('prNote').textContent = 'Slicing on your PC…';
-  $('prResult').hidden = true;
+  $('prNote').textContent = `Slicing ${plateEd.plates > 1 ? `plate ${k + 1} ` : ''}on your PC…`;
+  clearJob();
   try {
     const blob = to3MF(bodies, { placed: true });
     const job = await bridgeCall(`/api/slice?${q}`, { method: 'POST', body: blob, type: 'application/octet-stream' });
     const plate = job.plates[0];
     const h = Math.floor(plate.seconds / 3600), m = Math.round((plate.seconds % 3600) / 60);
-    $('prTime').textContent = h ? `${h} h ${m} min` : `${m} min`;
+    $('prTime').textContent = `${plateEd.plates > 1 ? `Plate ${k + 1} · ` : ''}${h ? `${h} h ${m} min` : `${m} min`}`;
     $('prUse').textContent = `${plate.grams} g ${plate.filaments.map((f) => f.type).join(' + ')} · ${job.process}`;
     const pic = await bridgeCall(`/api/jobs/${job.job}/plate_${plate.index}.png`);
     $('prPic').src = URL.createObjectURL(pic);
     $('prResult').hidden = false;
-    $('prNote').textContent = job.plates.length > 1 ? `${job.plates.length} plates.` : 'Sending it to the printer comes next.';
+    pr.job = { id: job.job, plate: k, tray: slot ? slot.tray : -1, sig: plateSig() };
+    $('prSend').hidden = false;
+    $('prNote').textContent = 'Ready to send. The printer has to be idle.';
   } catch (e) {
     $('prNote').textContent = e.message;
   } finally {
     $('prSlice').disabled = false;
+  }
+};
+// copy the sliced plate to the printer's SD card (the PC refuses unless the printer is idle)
+$('prSend').onclick = async () => {
+  if (!pr.job) return;
+  $('prSend').disabled = true;
+  $('prNote').textContent = 'Copying to the printer…';
+  try {
+    const r = await bridgeCall(`/api/jobs/${pr.job.id}/send`, { method: 'POST' });
+    pr.job.file = r.file;
+    $('prSend').hidden = true;
+    $('prStart').hidden = false;
+    $('prNote').textContent = `On the printer's SD card as ${r.file}. Tap Start print, or start it from Bambu Handy.`;
+  } catch (e) {
+    $('prNote').textContent = e.message;
+  } finally {
+    $('prSend').disabled = false;
+  }
+};
+// ask the printer to start it (after an explicit "is the plate clear?" check)
+$('prStart').onclick = async () => {
+  if (!pr.job?.file) return;
+  const p = pr.status?.printers[0];
+  if (!confirm(`Start printing ${pr.job.file} on ${p?.name || 'the printer'} now?\n\nMake sure the build plate is empty and the right plate type is in.`)) return;
+  $('prStart').disabled = true;
+  $('prNote').textContent = 'Asking the printer to start…';
+  try {
+    const r = await bridgeCall(`/api/jobs/${pr.job.id}/start?tray=${pr.job.tray}`, { method: 'POST' });
+    if (r.ok) {
+      $('prStart').hidden = true;
+      $('prNote').textContent = `Printing started on ${r.printer}.`;
+      toast('Printing started.');
+    } else {
+      $('prNote').textContent = `The printer didn't start it (${r.reason}). ${r.hint}`;
+    }
+  } catch (e) {
+    $('prNote').textContent = e.message;
+  } finally {
+    $('prStart').disabled = false;
   }
 };
 // a pairing link opened from the PC's QR code

@@ -10,6 +10,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 const TO_PLATE = new THREE.Matrix4().makeScale(1000, 1000, 1000)
   .multiply(new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1));
 const GAP = 4; // mm between parts when arranging
+const PLATE_GAP = 40; // mm between plates in the scene
 const DOWN = new THREE.Vector3(0, 0, -1);
 
 function hull(pts) {
@@ -39,7 +40,9 @@ export class PlateEditor {
     this.exclude = exclude;
     this.items = [];
     this.sel = -1;
-    this.layMode = false;
+    this.mode = null; // null | 'face' (next tapped face goes down) | 'rotate' (drag spins the selected part)
+    this.plates = 1; // plates sit side by side along +X, PLATE_GAP apart
+    this.active = 0; // the plate being looked at, sliced and sent
     this.onChange = onChange || (() => {});
     this.pointers = new Map();
 
@@ -53,7 +56,9 @@ export class PlateEditor {
     const sun = new THREE.DirectionalLight(0xffffff, 1.6);
     sun.position.set(-150, -250, 400);
     this.scene.add(sun);
-    this._buildPlate();
+    this.beds = new THREE.Group();
+    this.scene.add(this.beds);
+    this._buildPlates();
     this.parts = new THREE.Group();
     this.scene.add(this.parts);
 
@@ -83,9 +88,28 @@ export class PlateEditor {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
-  _buildPlate() {
+  // world X of plate i's front-left corner
+  ox(i) { return i * (this.size + PLATE_GAP); }
+
+  _buildPlates() {
+    for (const g of this.beds.children) g.traverse((o) => { o.geometry?.dispose(); });
+    this.beds.clear();
+    for (let i = 0; i < this.plates; i++) {
+      const g = this._plateMesh(i === this.active);
+      g.position.x = this.ox(i);
+      this.beds.add(g);
+    }
+  }
+
+  _plateMesh(isActive) {
     const S = this.size;
     const g = new THREE.Group();
+    if (isActive && this.plates > 1) {
+      // a coloured rim around the plate being worked on
+      const rim = new THREE.Mesh(new THREE.BoxGeometry(S + 14, S + 14, 2.6), new THREE.MeshBasicMaterial({ color: 0x5b8cff }));
+      rim.position.set(S / 2, S / 2, -2.6);
+      g.add(rim);
+    }
     // the bed under the plate: its top sits well below the plate surface (a hair's gap made the two
     // fight for depth while orbiting, flashing black patches)
     const base = new THREE.Mesh(new THREE.BoxGeometry(S + 8, S + 8, 3), new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.9 }));
@@ -116,7 +140,63 @@ export class PlateEditor {
     const lip = new THREE.Mesh(new THREE.BoxGeometry(S * 0.4, 4, 2), new THREE.MeshStandardMaterial({ color: 0x8a939c }));
     lip.position.set(S / 2, -4, 0);
     g.add(lip);
-    this.scene.add(g);
+    return g;
+  }
+
+  // ---- plates
+  addPlate() {
+    this.plates += 1;
+    this.setActive(this.plates - 1);
+  }
+
+  // Remove plate i. Its parts wait beside the last plate (tap Arrange to put them on a plate);
+  // parts on later plates move along with their plate.
+  removePlate(i = this.active) {
+    if (this.plates < 2) return;
+    const W = this.size + PLATE_GAP;
+    const homeless = [];
+    for (const it of this.items) {
+      const p = this.plateOf(it);
+      if (p === i) homeless.push(it);
+      else if (it.x > this.ox(i) + this.size) it.x -= W;
+    }
+    this.plates -= 1;
+    this.active = Math.min(this.active, this.plates - 1);
+    let y = 0;
+    for (const it of homeless) {
+      const b = this._bounds(it, 0, 0);
+      it.x = this.ox(this.plates) + 24 - b.minX;
+      it.y = y - b.minY;
+      y += b.maxY - b.minY + GAP;
+    }
+    for (const it of this.items) this._place(it);
+    this._buildPlates();
+    this.view(this.viewName || '3d');
+    this.onChange();
+  }
+
+  setActive(i) {
+    this.active = Math.max(0, Math.min(this.plates - 1, i));
+    this._buildPlates();
+    this.view(this.viewName || '3d');
+    this.onChange();
+  }
+
+  // which plate a part sits fully on (-1: none)
+  plateOf(it) {
+    const b = this._bounds(it, it.x, it.y);
+    for (let i = 0; i < this.plates; i++) {
+      const x0 = this.ox(i);
+      if (b.minX >= x0 - 0.01 && b.maxX <= x0 + this.size + 0.01 && b.minY >= -0.01 && b.maxY <= this.size + 0.01) return i;
+    }
+    return -1;
+  }
+
+  // how many parts each plate holds
+  counts() {
+    const n = new Array(this.plates).fill(0);
+    for (const it of this.items) { const p = this.plateOf(it); if (p >= 0) n[p] += 1; }
+    return n;
   }
 
   // bodies: [{ name, color, mesh: {positions, normals, indices}, matrix (metres, model coords) }]
@@ -126,7 +206,9 @@ export class PlateEditor {
     const groups = together && bodies.length > 1 ? [['Assembly', bodies]] : bodies.map((b) => [b.name, [b]]);
     this.items = groups.map(([name, list]) => this._makeItem(name, list));
     this.sel = this.items.length === 1 ? 0 : -1;
-    this.layMode = false;
+    this.mode = null;
+    this.plates = 1;
+    this.active = 0;
     this.arrange();
   }
 
@@ -246,32 +328,45 @@ export class PlateEditor {
       }
       return { placed, left };
     };
-    const { placed, left } = pack(order, S, S, 0, 0, !!this.exclude);
-    // centre what fits, unless that would push something into the kept-clear corner
-    if (placed.length) {
+    // fill plate 1, then plate 2, ... adding plates as needed
+    let list = order;
+    let k = 0;
+    while (list.length) {
+      const x0 = this.ox(k);
+      const { placed, left } = pack(list, S, S, x0, 0, !!this.exclude);
+      if (!placed.length) break; // what's left is bigger than a plate
+      // centre each plate's load, unless that would push something into the kept-clear corner
       let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
       for (const p of placed) {
         minX = Math.min(minX, p.x + p.bb.minX); maxX = Math.max(maxX, p.x + p.bb.maxX);
         minY = Math.min(minY, p.y + p.bb.minY); maxY = Math.max(maxY, p.y + p.bb.maxY);
       }
-      const dx = (S - (maxX - minX)) / 2 - minX, dy = (S - (maxY - minY)) / 2 - minY;
+      const dx = x0 + (S - (maxX - minX)) / 2 - minX, dy = (S - (maxY - minY)) / 2 - minY;
       for (const p of placed) { this.items[p.i].x = p.x + dx; this.items[p.i].y = p.y + dy; }
-      if (this.items.some((it, i) => placed.some((p) => p.i === i) && this._hitsExclude(it))) {
+      if (placed.some((p) => this._hitsExclude(this.items[p.i], k))) {
         for (const p of placed) { this.items[p.i].x = p.x; this.items[p.i].y = p.y; }
       }
+      list = left;
+      k += 1;
     }
-    // the rest waits beside the plate, on the right
-    const parked = pack(left, S * 0.9, Infinity, S + 24, 0, false);
-    for (const p of parked.placed) { this.items[p.i].x = p.x; this.items[p.i].y = p.y; }
+    const used = Math.max(1, k);
+    if (used > this.plates) this.plates = used;
+    // anything too big for any plate waits beside the last one
+    if (list.length) {
+      const parkX = this.ox(this.plates - 1) + S + 24;
+      const parked = pack(list, Infinity, Infinity, parkX, 0, false);
+      for (const p of parked.placed) { this.items[p.i].x = p.x; this.items[p.i].y = p.y; }
+    }
     for (const it of this.items) this._place(it);
-    this.draw();
+    this.active = Math.min(this.active, this.plates - 1);
+    this._buildPlates();
+    this.view(this.viewName || '3d');
     this.onChange();
   }
 
-  // parts fully on the plate (the ones that get sliced)
-  onPlate() {
-    const off = new Set(this.problems().filter((p) => p.why === 'off the plate').map((p) => p.it));
-    return this.items.filter((it) => !off.has(it));
+  // parts fully on plate i (the ones that get sliced for it)
+  onPlate(i = this.active) {
+    return this.items.filter((it) => this.plateOf(it) === i);
   }
 
   rotateSelected(deg) {
@@ -283,8 +378,28 @@ export class PlateEditor {
     this.onChange();
   }
 
-  // next tap on a face lays that face on the plate
-  setLayMode(on) { this.layMode = !!on; this.onChange(); }
+  // 'face': the next tapped face of any part goes down on the plate
+  // 'rotate': dragging spins the selected part about its centre (5° steps); a ring shows it
+  setMode(m) {
+    this.mode = this.mode === m ? null : m;
+    this.draw();
+    this.onChange();
+  }
+
+  get layMode() { return this.mode === 'face'; }
+
+  // tip the selected part 90° about the plate's X axis ('x': forward) or Y axis ('y': sideways),
+  // as seen on the plate; it then sits back down on the plate
+  tipSelected(axis) {
+    const it = this.items[this.sel];
+    if (!it) return;
+    const spin = new THREE.Matrix4().makeRotationZ((it.rot * Math.PI) / 180);
+    const tip = axis === 'x' ? new THREE.Matrix4().makeRotationX(Math.PI / 2) : new THREE.Matrix4().makeRotationY(Math.PI / 2);
+    it.tilt.premultiply(spin).premultiply(tip).premultiply(spin.clone().invert());
+    this._shape(it);
+    this.draw();
+    this.onChange();
+  }
 
   // every part onto its biggest flat face, squared to the plate edges, then arranged
   layAllFlat() {
@@ -295,7 +410,7 @@ export class PlateEditor {
       this._shape(it);
       it.rot = this._squareYaw(it);
     }
-    this.layMode = false;
+    this.mode = null;
     this.arrange();
   }
 
@@ -387,15 +502,14 @@ export class PlateEditor {
   // 'top' = straight down (like a layout sketch), '3d' = from the front-left, above
   view(name) {
     this.viewName = name;
-    const S = this.size, c = this.controls;
-    c.target.set(S / 2, S / 2, 0);
+    const S = this.size, c = this.controls, X0 = this.ox(this.active);
     const dir = (name === 'top' ? new THREE.Vector3(0, -0.0001, 1) : new THREE.Vector3(-0.3, -1, 0.9)).normalize();
-    // Centre the plate on screen and size it to fill most of the view, leaving bands at the top and
-    // bottom for the floating buttons: project the plate's corners, then pan and dolly (a few rounds).
+    // Centre the active plate on screen and size it to fill most of the view, leaving bands at the top
+    // and bottom for the floating buttons: project its corners, then pan and dolly (a few rounds).
     const cam = this.camera;
-    const target = new THREE.Vector3(S / 2, S / 2, 0);
+    const target = new THREE.Vector3(X0 + S / 2, S / 2, 0);
     const corners = [];
-    for (const z of [0, -3]) for (const [x, y] of [[0, 0], [S, 0], [0, S], [S, S]]) corners.push(new THREE.Vector3(x, y, z));
+    for (const z of [0, -3]) for (const [x, y] of [[0, 0], [S, 0], [0, S], [S, S]]) corners.push(new THREE.Vector3(X0 + x, y, z));
     const fillX = 0.9, fillY = 0.72;
     let d = S * 2.5;
     const right = new THREE.Vector3(), up = new THREE.Vector3(), v = new THREE.Vector3();
@@ -425,18 +539,19 @@ export class PlateEditor {
   problems() {
     const out = [];
     for (const it of this.items) {
-      const bb = this._bounds(it, it.x, it.y);
-      if (bb.minX < 0 || bb.minY < 0 || bb.maxX > this.size || bb.maxY > this.size) out.push({ it, why: 'off the plate' });
-      else if (this.exclude && this._hitsExclude(it)) out.push({ it, why: 'in the corner the printer keeps clear' });
+      const p = this.plateOf(it);
+      if (p < 0) out.push({ it, why: 'off the plate' });
+      else if (this.exclude && this._hitsExclude(it, p)) out.push({ it, why: 'in the corner the printer keeps clear', plate: p });
     }
     return out;
   }
 
-  // bodies with their final plate matrices (mm, Z up), for export.js to3MF(…, { placed: true })
-  placedBodies() {
+  // bodies of plate i with their final plate matrices (mm, Z up, that plate's own origin),
+  // for export.js to3MF(…, { placed: true })
+  placedBodies(i = this.active) {
     const out = [];
-    for (const it of this.onPlate()) {
-      const place = new THREE.Matrix4().makeTranslation(it.x, it.y, 0)
+    for (const it of this.onPlate(i)) {
+      const place = new THREE.Matrix4().makeTranslation(it.x - this.ox(i), it.y, 0)
         .multiply(new THREE.Matrix4().makeRotationZ((it.rot * Math.PI) / 180))
         .multiply(it.base).multiply(it.tilt);
       for (const b of it.bodies) out.push({ name: b.name, color: b.color, mesh: b.mesh, matrix: place.clone().multiply(b.m) });
@@ -469,10 +584,11 @@ export class PlateEditor {
     return b;
   }
 
-  _hitsExclude(it) {
+  // does the part reach into plate k's kept-clear corner?
+  _hitsExclude(it, k = 0) {
     const ex = this.exclude;
     const exMaxX = Math.max(...ex.map((p) => p[0])), exMaxY = Math.max(...ex.map((p) => p[1]));
-    const p = this._pts(it, it.x, it.y);
+    const p = this._pts(it, it.x - this.ox(k), it.y);
     if (p.some(([x, y]) => x < exMaxX && y < exMaxY)) return true;
     return inPoly(exMaxX / 2, exMaxY / 2, p);
   }
@@ -503,10 +619,25 @@ export class PlateEditor {
     if (this.pointers.size === 0) {
       const hit = this._pick(ray);
       this.tapStart = { x: e.clientX, y: e.clientY, hit: !!hit };
+      if (this.mode === 'rotate' && (hit || this.sel >= 0)) {
+        // Rotate: one finger anywhere spins the selected part (a tapped part becomes the selected one)
+        if (hit) this.sel = this.items.indexOf(hit.object.userData.item);
+        const it = this.items[this.sel];
+        e.stopPropagation();
+        this.controls.enabled = false;
+        try { this.cv.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+        this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
+        const c = this._screenOf(it);
+        this.spin = { cx: c[0], cy: c[1], a0: Math.atan2(-(e.clientY - c[1]), e.clientX - c[0]), rot0: it.rot };
+        this.tapStart = null;
+        this.draw();
+        this.onChange();
+        return;
+      }
       if (!hit) { this.drag = null; return; } // empty space: the orbit controls take it
       const it = hit.object.userData.item;
       this.sel = this.items.indexOf(it);
-      if (this.layMode) {
+      if (this.mode === 'face') {
         this._layFlat(it, hit);
         e.stopPropagation();
         e.preventDefault();
@@ -538,6 +669,16 @@ export class PlateEditor {
     this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
     const it = this.items[this.sel];
     if (!it) return;
+    if (this.spin && this.pointers.size === 1) {
+      const a = Math.atan2(-(e.clientY - this.spin.cy), e.clientX - this.spin.cx);
+      let rot = this.spin.rot0 + ((a - this.spin.a0) * 180) / Math.PI;
+      rot = Math.round(rot / 5) * 5; // 5° steps
+      it.rot = ((rot % 360) + 360) % 360;
+      this._place(it);
+      this.draw();
+      this.onChange();
+      return;
+    }
     if (this.twist && this.pointers.size === 2) {
       const [p, q] = [...this.pointers.values()];
       const a = Math.atan2(q[1] - p[1], q[0] - p[0]);
@@ -577,10 +718,18 @@ export class PlateEditor {
     }
     if (!this.pointers.size) {
       this.controls.enabled = true;
-      if (this.drag) this.onChange();
+      if (this.drag || this.spin) this.onChange();
       this.drag = null;
       this.twist = null;
+      this.spin = null;
     }
+  }
+
+  // where a part's centre is on screen (client pixels)
+  _screenOf(it) {
+    const r = this.cv.getBoundingClientRect();
+    const v = new THREE.Vector3(it.x, it.y, 0).project(this.camera);
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
   }
 
   _layFlat(it, hit) {
@@ -590,7 +739,7 @@ export class PlateEditor {
     const q = new THREE.Quaternion().setFromUnitVectors(n, DOWN);
     it.tilt.premultiply(new THREE.Matrix4().makeRotationFromQuaternion(q));
     this._shape(it);
-    this.layMode = false;
+    this.mode = null;
     this._paintSelection();
     this.draw();
     this.onChange();
@@ -617,6 +766,19 @@ export class PlateEditor {
           (this.selFill ||= new THREE.MeshBasicMaterial({ color: 0x5b8cff, transparent: true, opacity: 0.28, depthWrite: false })));
         fill.position.z = 0.35;
         this.marks.add(fill);
+        if (this.mode === 'rotate') {
+          // Rotate: a ring around the part with a knob at its current heading
+          const b = this._bounds(it, 0, 0);
+          const R = Math.hypot(Math.max(-b.minX, b.maxX), Math.max(-b.minY, b.maxY)) + 8;
+          const ring = new THREE.Mesh(new THREE.RingGeometry(R, R + 2.2, 96),
+            (this.ringMat ||= new THREE.MeshBasicMaterial({ color: 0x5b8cff, transparent: true, opacity: 0.9, depthWrite: false })));
+          ring.position.set(it.x, it.y, 0.5);
+          this.marks.add(ring);
+          const a = (it.rot * Math.PI) / 180;
+          const knob = new THREE.Mesh(new THREE.CircleGeometry(4.5, 32), this.ringMat);
+          knob.position.set(it.x + Math.cos(a) * (R + 1.1), it.y + Math.sin(a) * (R + 1.1), 0.55);
+          this.marks.add(knob);
+        }
       }
     });
   }

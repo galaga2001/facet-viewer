@@ -361,6 +361,71 @@ class ImplicitFTPS(ftplib.FTP_TLS):
         return self.voidresp()
 
 
+def upload_file(ip, code, data, remote_name):
+    """Put `data` (bytes) on the printer's SD card as `remote_name` (card root). Raises on failure."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE  # the printer uses its own self-signed certificate
+    ftp = ImplicitFTPS(context=ctx, timeout=30)
+    ftp.connect(ip, 990)
+    try:
+        ftp.login('bblp', code)
+        ftp.prot_p()
+        ftp.storbinary(f'STOR {remote_name}', io.BytesIO(data))
+        files = ftp.nlst()
+        if remote_name not in files and f'/{remote_name}' not in files:
+            raise OSError('the file did not show up on the SD card')
+    finally:
+        try:
+            ftp.quit()
+        except Exception:
+            pass
+
+
+def send_command(ip, serial, code, payload, wait=10):
+    """Publish one request to the printer and collect what it reports back for `wait` seconds.
+    Returns (login_ok, [print sections of the reports])."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    raw = socket.create_connection((ip, 8883), timeout=8)
+    sock = ctx.wrap_socket(raw, server_hostname=ip)
+    seen = []
+    try:
+        cid = f'facet-bridge-{int(time.time())}'
+        body = _mstr('MQTT') + bytes([4, 0xC2]) + (60).to_bytes(2, 'big') + _mstr(cid) + _mstr('bblp') + _mstr(code)
+        sock.sendall(_packet(0x10, body))
+        kind, ack = _read_packet(sock)
+        if kind != 0x20 or len(ack) < 2 or ack[1] != 0:
+            return False, seen
+        sock.sendall(_packet(0x82, (1).to_bytes(2, 'big') + _mstr(f'device/{serial}/report') + b'\x00'))
+        time.sleep(0.3)
+        sock.sendall(_packet(0x30, _mstr(f'device/{serial}/request') + json.dumps(payload).encode()))
+        end = time.time() + wait
+        sock.settimeout(1.0)
+        while time.time() < end:
+            try:
+                kind, body = _read_packet(sock)
+            except socket.timeout:
+                continue
+            if kind >> 4 != 3:
+                continue
+            tlen = int.from_bytes(body[:2], 'big')
+            try:
+                msg = json.loads(body[2 + tlen + (2 if kind & 0x06 else 0):])
+            except ValueError:
+                continue
+            if isinstance(msg.get('print'), dict):
+                seen.append(msg['print'])
+        return True, seen
+    finally:
+        try:
+            sock.sendall(b'\xe0\x00')   # DISCONNECT
+        except OSError:
+            pass
+        sock.close()
+
+
 def upload_test(ip, code):
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
