@@ -563,25 +563,18 @@ export class Viewer {
   }
 
   // ---------- move / rotate ----------
-  // frame (optional): { pos, q, show: {x,y,z}, space } puts the handle on a mate's axis and shows only the
-  // allowed arrows or ring. guard (optional): (Map id -> proposed matrix) => false when a limit is passed.
-  startMove(ids, mode = 'translate', frame = null, guard = null) {
+  startMove(ids, mode = 'translate') {
     this.endMove();
     const list = ids.filter((id) => this.items.has(id));
     if (!list.length) return;
     this.moveIds = list;
-    const c = frame ? frame.pos : this.box(list).getCenter(new THREE.Vector3());
+    const c = this.box(list).getCenter(new THREE.Vector3());
     this.pivot.position.copy(c);
-    if (frame) this.pivot.quaternion.copy(frame.q); else this.pivot.quaternion.identity();
+    this.pivot.quaternion.identity();
     this.pivot.scale.set(1, 1, 1);
     this.pivot.updateMatrixWorld(true);
     this.pivotStartInv = this.pivot.matrixWorld.clone().invert();
     this.moveStart = list.map((id) => this.items.get(id).base.clone());
-    this.moveGuard = guard;
-    this.lastGood = { pos: this.pivot.position.clone(), quat: this.pivot.quaternion.clone() };
-    const show = frame ? frame.show : { x: true, y: true, z: true };
-    this.tc.showX = show.x; this.tc.showY = show.y; this.tc.showZ = show.z;
-    this.tc.setSpace(frame ? frame.space : 'world');
     this.tc.attach(this.pivot);
     this.tc.setMode(mode);
     this.tc.enabled = true;
@@ -598,39 +591,12 @@ export class Viewer {
     this.tc.enabled = false;
     this.tcHelper.visible = false;
     this.moveIds = [];
-    this.moveGuard = null;
     this.controls.enabled = true;
     this.requestRender();
   }
 
-  _moveOk() {
-    const delta = this.pivot.matrixWorld.clone().multiply(this.pivotStartInv);
-    const mats = new Map(this.moveIds.map((id, k) => [id, delta.clone().multiply(this.moveStart[k])]));
-    return this.moveGuard(mats);
-  }
-
   _applyMove() {
     this.pivot.updateMatrixWorld(true);
-    // past a limit mate: back off to the furthest point still inside it
-    if (this.moveGuard) {
-      if (!this._moveOk()) {
-        const good = this.lastGood;
-        const bad = { pos: this.pivot.position.clone(), quat: this.pivot.quaternion.clone() };
-        const at = (t) => {
-          this.pivot.position.lerpVectors(good.pos, bad.pos, t);
-          this.pivot.quaternion.slerpQuaternions(good.quat, bad.quat, t);
-          this.pivot.updateMatrixWorld(true);
-        };
-        let lo = 0, hi = 1;
-        for (let i = 0; i < 18; i++) {
-          const t = (lo + hi) / 2;
-          at(t);
-          if (this._moveOk()) lo = t; else hi = t;
-        }
-        at(lo);
-      }
-      this.lastGood = { pos: this.pivot.position.clone(), quat: this.pivot.quaternion.clone() };
-    }
     const delta = this.pivot.matrixWorld.clone().multiply(this.pivotStartInv);
     this.moveIds.forEach((id, k) => { this.items.get(id).base.copy(delta).multiply(this.moveStart[k]); });
     this.setExplode(this.explodeT);
@@ -642,8 +608,10 @@ export class Viewer {
 
   resetMoves(ids) {
     for (const id of ids || this.items.keys()) { const it = this.items.get(id); if (it) it.base.copy(it.origBase); }
+    const again = this.moveIds.slice();
+    const mode = this.tc.getMode();
     this.setExplode(this.explodeT);
-    if (this.onReset) this.onReset();
+    if (again.length) this.startMove(again, mode);
   }
 
   // local -> world (metres) for export: includes moves, not the exploded spread

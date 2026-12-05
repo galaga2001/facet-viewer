@@ -37,7 +37,8 @@ The same `app/` also publishes as a claude.ai artifact (that host adds its own p
 - **Fusion 360 `.f3d`**: not readable yet; the app tells users to export STEP from Fusion. Needs a sample .f3d to research (stores Autodesk ShapeManager B-rep; no known display mesh).
 - Several files at once are laid out in a row; SOLIDWORKS files opened with other types: only the SOLIDWORKS ones are shown.
 
-## Mates (2026-12-04) — `swfile.js readMates()`, `app/mates.js`
+## Mates (research only; removed from the app 2026-12-04)
+Robert wants to manipulate a mated assembly the way SOLIDWORKS does, not this per-part version, so the feature was taken out. The code is in commit 3a39a1f (`swfile.js readMates()`, face numbers in `decodeDisplayList`, `app/mates.js`); the byte layout below still holds.
 - Stored in `Contents/Config-0-MatesList` (object archive). Per mate: class written out the first time a type appears (`moMateConcentric`, `moMateCoincident`, `moMateLimitDistanceDim_c`, `moMateLimitPlanarAngleDim_c`, `moMateLock_c` ...), then a 2-byte reference that differs per file (`08 80`, `0c 80`; read from the first mate) and the name (`ff fe ff len` UTF-16). Later mates of a type only reference the class, so the type falls back to the default name prefix.
 - Each mated face: face number (int32) at −32 from its id string (`moEndFaceSurfIdRep_c,32,1,0,` + newline), the id string, `0a 00 01 00 00 00`, then the component (`Pin-1@Asm`). Plane refs: `Right Plane@Pin-1@Asm`; the assembly-plane side of such a mate is not named (assumed: same-named assembly plane).
 - Face numbers in parts: each face's id string is written twice right AFTER its DisplayLists block; the copy with int32 N (the 32/40 in the string) at −16 has the face number at −8. The assembly's FaceTessellations copy has no numbers, so faces there match by id string (unique within simple parts).

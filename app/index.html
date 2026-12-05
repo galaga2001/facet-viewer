@@ -244,13 +244,6 @@
   .props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13.5px; }
   .props dt { color: var(--muted); }
   .props dd { margin: 0; font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-  .mate-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; max-height: 40vh; overflow-y: auto; }
-  .mate-row { width: 100%; text-align: left; display: grid; gap: 1px; padding: 6px 8px; border-radius: 8px; font-size: 13.5px; }
-  .mate-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-  .mate-row.on { background: color-mix(in srgb, var(--select) 18%, transparent); }
-  .mate-name { font-weight: 600; }
-  .mate-desc { color: var(--muted); font-size: 12.5px; }
-  .more + .more { margin-top: 4px; }
 
   /* sheets */
   .scrim { position: absolute; inset: 0; z-index: 7; background: rgba(10, 14, 18, 0.28); }
@@ -540,13 +533,6 @@
         </div>
         <span class="tp-foot" id="rotNote" hidden>Turns in 15° steps</span>
       </div>
-      <div class="tp-row" id="mateFollowRow" hidden>
-        <span class="tp-label">Mates</span>
-        <div class="seg" role="group" aria-label="Follow mates">
-          <button type="button" class="seg-btn" data-follow="on" aria-pressed="true">Follow</button>
-          <button type="button" class="seg-btn" data-follow="off" aria-pressed="false">Ignore</button>
-        </div>
-      </div>
       <div class="tp-row">
         <button type="button" class="seg-btn" id="moveReset">Put this part back</button>
         <button type="button" class="seg-btn" id="moveResetAll">Put all parts back</button>
@@ -581,10 +567,6 @@
     <details class="more" id="infoMore">
       <summary><span id="infoSummary">Properties</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
       <dl class="props" id="infoRows"></dl>
-    </details>
-    <details class="more" id="mateMore" hidden>
-      <summary><span id="mateSummary">Mates</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
-      <ul class="mate-list" id="mateList"></ul>
     </details>
   </section>
 

@@ -4,7 +4,6 @@ import { Viewer } from './viewer.js';
 import { buildModel, isSolidWorksName, baseName } from './swfile.js';
 import { toSTL, to3MF, toSTEP } from './export.js';
 import { buildOtherModel, isOtherName } from './formats.js';
-import { prepareMates, motionOf, checksOk, gizmoFrame, describeMotion, mateLabel } from './mates.js';
 
 const $ = (id) => document.getElementById(id);
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -134,7 +133,6 @@ function show(m, { sample = false, parent = null } = {}) {
   const drawn = m.items.filter((it) => !it.group);
   const { triangles } = viewer.load(drawn);
   for (const it of drawn) if (it.hidden) viewer.setHidden(it.id, true);
-  if (m.mates?.length) prepareMates(m.mates, viewer.items);
   m.triangles = triangles;
   selected = null;
   selectedIds = [];
@@ -232,7 +230,7 @@ function select(id, { fly = false, fromTree = false, all = false } = {}) {
   }
   viewer.setSelected(selectedIds);
   if (fly && selected) viewer.zoomTo(selected);
-  if (tool === 'move') { beginMove(); syncMoveUI(); }
+  if (tool === 'move') { if (selectedIds.length) viewer.startMove(selectedIds, moveMode); else viewer.endMove(); syncMoveUI(); }
   renderInfo();
   markTreeSelection(fromTree);
   markBomSelection();
@@ -265,27 +263,6 @@ function renderInfo() {
   $('infoDesc').textContent = desc;
   $('infoDesc').hidden = !desc;
   $('infoRows').innerHTML = rows.map(([k, val]) => `<dt>${esc(k)}</dt><dd>${esc(val)}</dd>`).join('');
-  // this part's mates: tap one to see both parts it joins
-  const mates = selectedIds.length === 1 ? (model.mates || []).filter((m) => m.ents.some((e) => e.itemId === it.id)) : [];
-  $('mateMore').hidden = !mates.length;
-  if (mates.length) {
-    $('mateSummary').textContent = `Mates (${mates.length})`;
-    const fmt = (m) => {
-      const ang = /angle/i.test(m.kind);
-      const f = (v) => (ang ? `${+(v * 180 / Math.PI).toFixed(1)}°` : `${+(v * 1000).toFixed(2)} mm`);
-      if (m.limits) return `${f(m.limits[0])} to ${f(m.limits[1])}`;
-      return m.value != null ? f(m.value) : '';
-    };
-    $('mateList').innerHTML = mates.map((m) => {
-      const other = m.ents.find((e) => e.itemId !== it.id);
-      const otherName = other?.itemId ? byId.get(other.itemId)?.label : other?.ground ? `the assembly's ${other.plane}` : (other?.comp || 'another part');
-      const val = fmt(m);
-      return `<li><button type="button" class="mate-row" data-other="${esc(other?.itemId || '')}">
-        <span class="mate-name">${esc(m.name)}</span>
-        <span class="mate-desc">${esc(mateLabel(m.kind))}${val ? ` · ${esc(val)}` : ''} · with ${esc(otherName || 'another part')}</span>
-      </button></li>`;
-    }).join('');
-  }
   $('ghostBtn').setAttribute('aria-pressed', String(!!v?.ghost));
   $('ghostBtn').querySelector('span').textContent = v?.ghost ? 'Solid' : 'See-through';
   $('hideBtn').querySelector('span').textContent = v?.hidden ? 'Show' : 'Hide';
@@ -293,14 +270,6 @@ function renderInfo() {
   updateViewShift();
 }
 $('infoMore').addEventListener('toggle', updateViewShift);
-$('mateMore').addEventListener('toggle', updateViewShift);
-$('mateList').addEventListener('click', (e) => {
-  const b = e.target.closest('.mate-row');
-  if (!b || !selected) return;
-  const other = b.dataset.other;
-  viewer.setSelected(other ? [selected, other] : [selected]);
-  for (const x of $('mateList').querySelectorAll('.mate-row')) x.classList.toggle('on', x === b);
-});
 
 // phone layout: slide the picture up so the model stays centred above the card and tool panel
 function updateViewShift() {
@@ -551,7 +520,7 @@ function setTool(name) {
   if (tool === 'section') applySection();
   if (tool === 'explode') syncExplodeUI();
   if (tool === 'move') {
-    beginMove();
+    if (selectedIds.length) viewer.startMove(selectedIds, moveMode);
     syncMoveUI();
     renderInfo();
   }
@@ -559,52 +528,21 @@ function setTool(name) {
   updateViewShift();
 }
 
-// move / rotate (following SOLIDWORKS mates when the assembly has them)
+// move / rotate
 let moveMode = 'translate';
-let followMates = true;
-let motion = null; // what the selected part's mates allow, while following mates
-function fixedIds() {
-  const first = model.items.find((x) => !x.group);
-  return new Set(first ? [first.id] : []);
-}
-function beginMove() {
-  motion = null;
-  if (!selectedIds.length) { viewer.endMove(); return; }
-  const useMates = followMates && model.mates?.length && selectedIds.length === 1;
-  if (useMates) {
-    const id = selectedIds[0];
-    const mo = motionOf(id, model.mates, (x) => viewer.items.get(x)?.base, fixedIds());
-    if (mo.mates.length) {
-      motion = mo;
-      if (mo.fixed) { viewer.endMove(); return; }
-      const frame = gizmoFrame(mo, moveMode, viewer.box([id]).getCenter(new THREE.Vector3()));
-      if (!frame) { viewer.endMove(); return; }
-      const guard = mo.checks.length ? (mats) => checksOk(mo.checks, (x) => mats.get(x) || viewer.items.get(x)?.base) : null;
-      viewer.startMove(selectedIds, moveMode, frame, guard);
-      return;
-    }
-  }
-  viewer.startMove(selectedIds, moveMode);
-}
 function syncMoveUI() {
   for (const b of document.querySelectorAll('[data-move]')) b.setAttribute('aria-pressed', String(b.dataset.move === moveMode));
   $('snapSeg').hidden = moveMode !== 'translate';
   $('rotNote').hidden = moveMode !== 'rotate';
-  const hasMates = !!model?.mates?.length;
-  $('mateFollowRow').hidden = !hasMates;
-  for (const b of document.querySelectorAll('[data-follow]')) b.setAttribute('aria-pressed', String((b.dataset.follow === 'on') === followMates));
   const it = selected && byId.get(selected);
-  const name = it ? (selectedIds.length > 1 ? `${it.partName} × ${selectedIds.length}` : it.label) : '';
-  $('moveHint').textContent = !it ? 'Tap a part to move it.'
-    : motion ? `${name}: ${describeMotion(motion, moveMode)}`
-      : `${name}: drag an arrow to slide it, or a ring to turn it.`;
+  $('moveHint').textContent = it
+    ? `${selectedIds.length > 1 ? `${it.partName} × ${selectedIds.length}` : it.label}: drag an arrow to slide it, or a ring to turn it.`
+    : 'Tap a part to move it.';
   $('moveReset').disabled = !selectedIds.some((id) => viewer.isMoved(id));
   $('moveResetAll').disabled = !viewer.anyMoved();
 }
 viewer.onMove = () => { $('moveReset').disabled = false; $('moveResetAll').disabled = false; };
-viewer.onReset = () => { if (tool === 'move') { beginMove(); syncMoveUI(); } };
-for (const b of document.querySelectorAll('[data-move]')) b.onclick = () => { moveMode = b.dataset.move; beginMove(); syncMoveUI(); };
-for (const b of document.querySelectorAll('[data-follow]')) b.onclick = () => { followMates = b.dataset.follow === 'on'; beginMove(); syncMoveUI(); };
+for (const b of document.querySelectorAll('[data-move]')) b.onclick = () => { moveMode = b.dataset.move; viewer.setMoveMode(moveMode); syncMoveUI(); };
 for (const b of document.querySelectorAll('[data-snap]')) b.onclick = () => {
   viewer.setMoveSnap(Number(b.dataset.snap) / 1000);
   for (const x of document.querySelectorAll('[data-snap]')) x.setAttribute('aria-pressed', String(x === b));
