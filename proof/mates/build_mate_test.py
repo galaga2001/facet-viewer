@@ -115,13 +115,15 @@ def select(asm, comp, face, append):
         raise RuntimeError(f"could not select {face} on {comp.Name2}")
 
 
-def mate(asm, a, fa, b, fb, kind, dist=0.0, limits=None):
+def mate(asm, a, fa, b, fb, kind, dist=0.0, limits=None, angle=0.0, alimits=None):
     asm.clear()
     select(asm, a, fa, False)
     select(asm, b, fb, True)
     hi, lo = ((limits[1] * M, limits[0] * M) if limits else (0, 0))
-    m, outs = S.split(asm.a.AddMate5(getattr(C, S.MATES[kind]), C.swMateAlignCLOSEST, False, dist * M, hi, lo,
-                                     1, 1, 0, 0, 0, False, False, 0, 0))
+    ahi, alo = ((alimits[1] * S.DEG, alimits[0] * S.DEG) if alimits else (0, 0))
+    mtype = C.swMateANGLE if kind == "angle" else getattr(C, S.MATES[kind])
+    m, outs = S.split(asm.a.AddMate5(mtype, C.swMateAlignCLOSEST, False, dist * M, hi, lo,
+                                     1, 1, angle * S.DEG, ahi, alo, False, False, 0, 0))
     if m is None or (outs and outs[0] not in (0, 1)):
         raise RuntimeError(f"{kind} {a.Name2}.{fa} / {b.Name2}.{fb} failed ({outs})")
     asm.clear()
@@ -141,16 +143,17 @@ def main():
     close_previous(sw)
     p = {}
     p["base"] = part(sw, os.path.join(OUT, "MT-001 Base.SLDPRT"), base, {
-        "base_top": plane_at(1, 10, 1), "base_back": plane_at(2, -30, -1), "base_right": plane_at(0, 50, 1),
-        "base_hole": cyl_r(5)}, {"PartNo": "MT-001", "Description": "Base, fixed"})
+        "base_top": plane_at(1, 10, 1), "base_back": plane_at(2, -30, -1), "base_front": plane_at(2, 30, 1),
+        "base_right": plane_at(0, 50, 1), "base_hole": cyl_r(5)}, {"PartNo": "MT-001", "Description": "Base, fixed"})
     p["pin"] = part(sw, os.path.join(OUT, "MT-002 Pin.SLDPRT"), pin, {
         "pin_shaft": cyl_r(5), "pin_head": cyl_r(8), "pin_under": plane_at(1, 0, -1)},
         {"PartNo": "MT-002", "Description": "Pin, turns in the base hole"})
     p["lid"] = part(sw, os.path.join(OUT, "MT-003 Lid.SLDPRT"), lid, {
-        "lid_hole": cyl_r(8), "lid_bottom": plane_at(1, 0, -1)},
+        "lid_hole": cyl_r(8), "lid_bottom": plane_at(1, 0, -1), "lid_side": plane_at(2, 12, 1)},
         {"PartNo": "MT-003", "Description": "Lid, hinged on the pin head"})
     p["slider"] = part(sw, os.path.join(OUT, "MT-004 Slider.SLDPRT"), slider, {
-        "sl_bottom": plane_at(1, 0, -1), "sl_back": plane_at(2, -10, -1), "sl_right": plane_at(0, 10, 1)},
+        "sl_bottom": plane_at(1, 0, -1), "sl_back": plane_at(2, -10, -1), "sl_front": plane_at(2, 10, 1),
+        "sl_right": plane_at(0, 10, 1)},
         {"PartNo": "MT-004", "Description": "Slider, 0 to 50 mm along the base"})
 
     asm = S.new_assembly(sw)
@@ -170,6 +173,12 @@ def main():
     mate(asm, cs, "sl_bottom", cb, "base_top", "coincident")
     mate(asm, cs, "sl_back", cb, "base_back", "coincident")
     mate(asm, cs, "sl_right", cb, "base_right", "distance", dist=20, limits=(0, 50))
+    # a second slider on the front edge, different limits, and a hinge angle limit, to tell the stored numbers apart
+    c2 = S.add_component(asm, p["slider"], (-10, 40, 40))
+    mate(asm, c2, "sl_bottom", cb, "base_top", "coincident")
+    mate(asm, c2, "sl_front", cb, "base_front", "coincident")
+    mate(asm, c2, "sl_right", cb, "base_right", "distance", dist=12, limits=(5, 45))
+    mate(asm, cl, "lid_side", cb, "base_front", "angle", angle=30, alimits=(0, 90))
     asm.rebuild()
     path = asm.save(os.path.join(OUT, "MT-000 Mate test.SLDASM"))
     print("saved", path)

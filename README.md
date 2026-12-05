@@ -37,6 +37,14 @@ The same `app/` also publishes as a claude.ai artifact (that host adds its own p
 - **Fusion 360 `.f3d`**: not readable yet; the app tells users to export STEP from Fusion. Needs a sample .f3d to research (stores Autodesk ShapeManager B-rep; no known display mesh).
 - Several files at once are laid out in a row; SOLIDWORKS files opened with other types: only the SOLIDWORKS ones are shown.
 
+## Mates (2026-12-04) — `swfile.js readMates()`, `app/mates.js`
+- Stored in `Contents/Config-0-MatesList` (object archive). Per mate: class written out the first time a type appears (`moMateConcentric`, `moMateCoincident`, `moMateLimitDistanceDim_c`, `moMateLimitPlanarAngleDim_c`, `moMateLock_c` ...), then a 2-byte reference that differs per file (`08 80`, `0c 80`; read from the first mate) and the name (`ff fe ff len` UTF-16). Later mates of a type only reference the class, so the type falls back to the default name prefix.
+- Each mated face: face number (int32) at −32 from its id string (`moEndFaceSurfIdRep_c,32,1,0,` + newline), the id string, `0a 00 01 00 00 00`, then the component (`Pin-1@Asm`). Plane refs: `Right Plane@Pin-1@Asm`; the assembly-plane side of such a mate is not named (assumed: same-named assembly plane).
+- Face numbers in parts: each face's id string is written twice right AFTER its DisplayLists block; the copy with int32 N (the 32/40 in the string) at −16 has the face number at −8. The assembly's FaceTessellations copy has no numbers, so faces there match by id string (unique within simple parts).
+- Distance / angle value: the mate's dimension name (`D1`) + 22 bytes = float64 value (m or rad); then a tolerance record: type 3 = limits stored as +up / −down offsets from the value.
+- Move follows mates (Views > Move > Mates: Follow / Ignore): coincident/distance planes block sliding off and tilting, concentric keeps the part on its axis, limit distance/angle stop at the range (signed, so a part can't pass through), lock holds it, the first part is fixed. Each part moves alone with the others held still. Checked on `proof/mates/MT-000` (built by `build_mate_test.py`) and VCNC-200 Y axis (27 mates incl. "Y position" 0..457 mm).
+- Not yet: moving a subassembly as one, mates to parts inside subassemblies, gear/cam/slot/width and other mechanical mates (listed as "not followed yet"), chains (moving one part dragging its mated neighbours).
+
 ## iPhone Duo layouts (2026-12-04)
 Duo screens: closed 466×678 pt (DPR 3); open 951×669 landscape with the fold running top to bottom, or 669×951 upright with the fold as a horizontal band.
 `app.js applyLayout()` picks one of three layouts (`<html data-layout>`):

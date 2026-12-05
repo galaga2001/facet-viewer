@@ -64,6 +64,28 @@ function formatProblem(bytes) {
 }
 
 // ---------- display mesh ----------
+// Each face's id string ("moEndFaceSurfIdRep_c,32,1,0, ") is written twice before its mesh block. The copy
+// that carries the face's persistent number has int32 N at -16 (N = the 32/40 inside the string), the number
+// at -8 and zero at -4. Mates name faces by this number.
+// The assembly's own copy of the meshes (FaceTessellations) has only the untagged copy, so faces there are
+// matched by the id string itself (unique within simple parts).
+function faceTags(u8, dv) {
+  const out = [];
+  for (let p = 16; p + 8 < u8.length; p++) {
+    if (u8[p] !== 0xff || u8[p + 1] !== 0xfe || u8[p + 2] !== 0xff || u8[p + 4] !== 0x6d || u8[p + 5] !== 0 || u8[p + 6] !== 0x6f) continue;
+    const n = u8[p + 3];
+    if (p + 4 + 2 * n > u8.length) continue;
+    let s = '';
+    for (let i = 0; i < n; i++) s += String.fromCharCode(u8[p + 4 + 2 * i]);
+    const m = /SurfIdRep_c,(\d+),/.exec(s);
+    if (!m) continue;
+    const tagged = dv.getInt32(p - 16, true) === +m[1] && dv.getInt32(p - 4, true) === 0;
+    out.push({ p, tag: tagged ? dv.getInt32(p - 8, true) : null, sid: s.replace(/[\s\0,]+$/, '') });
+    p += 3 + 2 * n;
+  }
+  return out;
+}
+
 export function decodeDisplayList(u8) {
   if (!u8 || u8.length < 48) return null;
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
@@ -76,7 +98,8 @@ export function decodeDisplayList(u8) {
   const posBlocks = [];
   const norBlocks = [];
   const idx = [];
-  const faces = []; // one block = one SOLIDWORKS face: triangle range [t0,t1), vertex range [v0,v1)
+  const faces = []; // one block = one SOLIDWORKS face: triangle range [t0,t1), vertex range [v0,v1), face number
+  const spans = []; // [start, end) of each face's mesh data, to match face numbers afterwards
   let vbase = 0;
   for (let j = 0; j < hdr.length - 1; j++) {
     const i = hdr[j];
@@ -118,8 +141,19 @@ export function decodeDisplayList(u8) {
       }
       b += c;
     }
-    faces.push({ t0, t1: idx.length / 3, v0: vbase, v1: vbase + n });
+    faces.push({ t0, t1: idx.length / 3, v0: vbase, v1: vbase + n, tag: -1 });
+    spans.push([i, nh + 16 + 12 * n]);
     vbase += n;
+  }
+  // a face's number is written right after its mesh data, before the next face's
+  const tags = faceTags(u8, dv);
+  for (let k = 0, t = 0; k < faces.length; k++) {
+    const next = k + 1 < spans.length ? spans[k + 1][0] : u8.length;
+    while (t < tags.length && tags[t].p < spans[k][1]) t++;
+    for (let u = t; u < tags.length && tags[u].p < next; u++) {
+      if (!faces[k].sid) faces[k].sid = tags[u].sid;
+      if (tags[u].tag !== null && faces[k].tag === -1) faces[k].tag = tags[u].tag;
+    }
   }
   if (!idx.length) return null;
   const positions = new Float32Array(vbase * 3);
@@ -346,6 +380,114 @@ export function readEmbeddedMeshes(c) {
   return out;
 }
 
+// ---------- mates ----------
+// Contents/Config-0-MatesList is an object archive. Each mate: its class (written out the first time a type
+// appears, e.g. "moMateConcentric", later only referenced), then 08 80 + its name. Each mated face: the face
+// number at -32 from its id string, the id string, then 0a 00 01 00 00 00 + the component ("Pin-1@Asm").
+// Plane references are strings like "Right Plane@Pin-1@Asm". A dimension ("D1") follows a distance or angle
+// mate: its value is 22 bytes after the name, then a tolerance record (type 3 = limits, as +up / -down offsets).
+const MATE_KINDS = [['LimitDistance', 'limitDistance'], ['LimitPlanarAngle', 'limitAngle'], ['LimitAngle', 'limitAngle'],
+  ['PlanarAngle', 'angle'], ['Angle', 'angle'], ['Distance', 'distance'], ['Concentric', 'concentric'], ['Coincident', 'coincident'],
+  ['Parallel', 'parallel'], ['Perpendicular', 'perpendicular'], ['Tangent', 'tangent'], ['Lock', 'lock'], ['Width', 'width'],
+  ['Symmetric', 'symmetric'], ['Gear', 'gear'], ['Hinge', 'hinge'], ['Slot', 'slot'], ['Screw', 'screw'], ['RackPinion', 'rackPinion'],
+  ['Cam', 'cam'], ['Universal', 'universal'], ['Path', 'path'], ['LinearCoupler', 'linearCoupler'], ['Profile', 'profileCenter']];
+const mateKindOf = (s) => { for (const [k, v] of MATE_KINDS) if (s.includes(k)) return v; return null; };
+
+function archiveStrings(d) {
+  const out = [];
+  for (let p = 0; p + 4 <= d.length; p++) {
+    if (d[p] !== 0xff || d[p + 1] !== 0xfe || d[p + 2] !== 0xff) continue;
+    let n = d[p + 3], q = p + 4;
+    if (n === 0xff) { n = d[p + 4] | (d[p + 5] << 8); q = p + 6; }
+    if (!n || q + 2 * n > d.length) continue;
+    let s = '', ok = true;
+    for (let i = 0; i < n; i++) {
+      const ch = d[q + 2 * i] | (d[q + 2 * i + 1] << 8);
+      if (ch < 32 && i === n - 1) break; // face id strings end in a newline
+      if (ch < 32) { ok = false; break; }
+      s += String.fromCharCode(ch);
+    }
+    if (!ok) continue;
+    out.push({ p, end: q + 2 * n, s });
+    p = q + 2 * n - 1;
+  }
+  return out;
+}
+
+// "Pin-1@Asm" -> "Pin-1"; nested "Sub-1/Pin-1@Asm" -> "Pin-1"
+const compOf = (s) => {
+  const a = s.lastIndexOf('@');
+  const head = a > 0 ? s.slice(0, a) : s;
+  return head.split('/').pop().split('@')[0];
+};
+
+export function readMates(c) {
+  const d = c.get('Contents/Config-0-MatesList');
+  if (!d || d.length < 64) return [];
+  const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  const strs = archiveStrings(d);
+  // names follow a 2-byte reference that differs between files (08 80, 0c 80 ...): take it from the first
+  // mate, whose class name ("moMate...") is written out in full just before it
+  let r0 = 0x08, r1 = 0x80;
+  const first = strs.find((s) => {
+    let j = s.p - 2;
+    while (j > 0 && /[A-Za-z0-9_]/.test(String.fromCharCode(d[j - 1]))) j--;
+    return s.p - 2 - j > 6 && String.fromCharCode(...d.subarray(j, j + 6)) === 'moMate';
+  });
+  if (first) { r0 = d[first.p - 2]; r1 = d[first.p - 1]; }
+  const named = strs.filter((s) => s.p >= 2 && d[s.p - 2] === r0 && d[s.p - 1] === r1);
+  const heads = named.filter((s) => !/^D\d+$/.test(s.s));
+  const mates = [];
+  heads.forEach((h, k) => {
+    const end = k + 1 < heads.length ? heads[k + 1].p : d.length;
+    let j = h.p - 2;
+    while (j > 0 && /[A-Za-z0-9_]/.test(String.fromCharCode(d[j - 1]))) j--;
+    const cls = String.fromCharCode(...d.subarray(j, h.p - 2));
+    const kind = (cls.startsWith('moMate') && mateKindOf(cls)) || mateKindOf(h.s.replace(/\d+$/, '')) || null;
+    const inside = strs.filter((s) => s.p > h.p && s.p < end);
+    const ents = [];
+    const seen = new Set();
+    for (let t = 0; t < inside.length; t++) {
+      const s = inside[t], next = inside[t + 1];
+      let e = null;
+      if (/SurfIdRep_c,/.test(s.s) && next && next.p - s.end <= 12 && next.s.includes('@')) {
+        e = { comp: compOf(next.s), faceTag: s.p >= 32 ? dv.getInt32(s.p - 32, true) : -1, faceId: s.s.replace(/[\s,]+$/, '') };
+        t++;
+      } else {
+        const m = /^([^@]*Plane[^@]*)@(.+@.+)$/.exec(s.s);
+        if (m) e = { comp: compOf(m[2]), plane: m[1] };
+      }
+      if (!e) continue;
+      const key = `${e.comp}|${e.faceTag ?? e.plane}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      ents.push(e);
+    }
+    if (!ents.length) return;
+    // a part plane mated to one of the assembly's own planes: only the part's side is named. Assume the
+    // assembly plane of the same name (how plane-placed parts are usually mated).
+    if (ents.length === 1 && ents[0].plane) ents.push({ comp: null, plane: ents[0].plane, ground: true });
+    const mate = { name: h.s, kind: kind || 'other', ents };
+    // dimension value and limits for distance / angle mates
+    const dim = named.find((s) => /^D\d+$/.test(s.s) && s.p > h.p && s.p < end);
+    if (dim) {
+      try {
+        const vAt = dim.end + 22;
+        mate.value = dv.getFloat64(vAt, true);
+        let q = vAt + 9;
+        q += d[q] === 0xff && d[q + 1] === 0xff ? 6 + (d[q + 4] | (d[q + 5] << 8)) : 2;
+        if (dv.getInt32(q, true) === 3) {
+          const up = dv.getFloat64(q + 8, true), down = dv.getFloat64(q + 16, true);
+          if (Number.isFinite(up) && Number.isFinite(down) && up >= -1e-9 && down <= 1e-9) mate.limits = [mate.value + down, mate.value + up];
+        }
+      } catch (e) { /* no readable dimension */ }
+      if (!Number.isFinite(mate.value) || Math.abs(mate.value) > 1e3) delete mate.value;
+    }
+    mates.push(mate);
+  });
+  return mates;
+}
+
 // ---------- model building ----------
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -420,8 +562,18 @@ export async function buildModel(entries, progress = () => {}) {
     }
     for (const it of items) if (!it.group) it.qty = qty.get(it.partName);
     if (missing) notes.push(`${missing} component${missing > 1 ? 's' : ''} had no stored shape. Add ${missing > 1 ? 'their' : 'its'} .SLDPRT file${missing > 1 ? 's' : ''} to see ${missing > 1 ? 'them' : 'it'}.`);
+    // mates: point each mated face or plane at the component it belongs to (top level first)
+    let mates = [];
+    try {
+      const byComp = new Map();
+      for (const it of items) if (!it.group && it.compKey && (!byComp.has(it.compKey) || it.depth < byComp.get(it.compKey).depth)) byComp.set(it.compKey, it);
+      mates = readMates(root.c).map((m) => ({
+        ...m, ents: m.ents.map((e) => ({ ...e, itemId: e.comp ? byComp.get(e.comp)?.id || null : null })),
+      })).filter((m) => m.ents.some((e) => e.itemId));
+    } catch (e) { console.warn('mates', e); }
     return {
       kind: 'assembly',
+      mates,
       title: stem(root.name),
       fileName: root.name,
       items,
