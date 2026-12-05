@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v22'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v23'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types
@@ -236,6 +236,12 @@ function select(id, { fly = false, fromTree = false, all = false } = {}) {
   renderInfo();
   markTreeSelection(fromTree);
   markBomSelection();
+  if (!$('exportSheet').hidden && model) {
+    // Export docked beside the model: picking another part changes what "This part" means
+    if (!selected && exp.scope === 'part') exp.scope = 'model';
+    pendingFile = null;
+    syncExportUI();
+  }
 }
 
 function renderInfo() {
@@ -439,7 +445,12 @@ function renderBom() {
 function markBomSelection() {
   if ($('bomSheet').hidden) return;
   const part = selected && byId.get(selected)?.partName;
-  for (const tr of $('bomBody').querySelectorAll('tr')) tr.classList.toggle('sel', tr.dataset.part === part);
+  for (const tr of $('bomBody').querySelectorAll('tr')) {
+    const on = tr.dataset.part === part;
+    tr.classList.toggle('sel', on);
+    // docked beside the model: a part tapped there scrolls its row into view
+    if (on && layout !== 'phone') tr.scrollIntoView({ block: 'nearest' });
+  }
 }
 $('bomBody').addEventListener('click', (e) => {
   const tr = e.target.closest('tr');
@@ -481,18 +492,22 @@ $('bomCopy').onclick = () => {
 };
 
 // ---------- sheets ----------
+// On an open foldable (or any wide screen) these take the pane's screen and leave the model on the other
+const DOCKABLE = ['bomSheet', 'libSheet', 'exportSheet'];
+const relayout = () => (window.facetRelayout ? window.facetRelayout() : window.facetPlacePlate?.());
 function openSheet(id) {
-  closeSheets();
+  closeSheets(false);
   $(id).hidden = false;
   $('scrim').hidden = false;
   document.querySelector(`[data-sheet="${id}"]`)?.setAttribute('aria-expanded', 'true');
+  relayout();
 }
-function closeSheets() {
+function closeSheets(again = true) {
   for (const s of document.querySelectorAll('.sheet')) if (!(s.id === 'partsSheet' && layout !== 'phone')) s.hidden = true;
   $('scrim').hidden = true;
   for (const b of document.querySelectorAll('[data-sheet]')) b.setAttribute('aria-expanded', 'false');
   markTreeSelection(false);
-  window.facetPlacePlate?.();
+  if (again) relayout();
 }
 $('scrim').onclick = closeSheets;
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = closeSheets;
@@ -639,6 +654,7 @@ function openExport(scope) {
   setTool(null);
   exp.scope = scope === 'part' && selected ? 'part' : 'model';
   pendingFile = null;
+  expPreviewKey = ''; // parts may have been moved or hidden since: lay the preview out again
   syncExportUI();
   openSheet('exportSheet');
 }
@@ -653,6 +669,22 @@ function syncExportUI() {
   $('exportSub').textContent = exp.scope === 'part' && it ? it.partName : `${model.title} · ${visible} part${visible === 1 ? '' : 's'} shown`;
   $('exportNote').textContent = EXPORT_NOTES[exp.fmt] + (exp.axes === 'z' && exp.fmt !== 'step' ? ' Turned Z-up and set on a 256 mm plate.' : '');
   $('exportGo').textContent = pendingFile ? `Save ${pendingFile.name}` : `Export ${exp.fmt.toUpperCase()}`;
+  syncExportPreview();
+}
+// Open foldable: the other screen shows the file as it will come out (Z up, centred on the plate).
+// Kept in SOLIDWORKS axes, there is no plate: the model itself stays there instead.
+let expPreview = null, expPreviewKey = '';
+function syncExportPreview() {
+  const want = !!model && !$('exportSheet').hidden && layout !== 'phone' && exp.axes === 'z';
+  $('exportStage').hidden = !want;
+  if (!want) return;
+  if (!expPreview) expPreview = new PlateEditor($('exportCv'), { locked: true });
+  const { bodies } = exportBodies();
+  const key = `${model.title}|${exp.scope}|${exp.scope === 'part' ? selected : ''}|${bodies.map((b) => b.name).join(',')}`;
+  if (key !== expPreviewKey) { expPreview.show(bodies); expPreviewKey = key; }
+  expPreview.draw();
+  const n = bodies.length;
+  $('exportTag').textContent = `${exp.fmt.toUpperCase()} · ${n === 1 && exp.scope === 'part' ? 'this part' : `${n} parts`} · Z up on a 256 mm plate`;
 }
 for (const b of document.querySelectorAll('[data-scope]')) b.onclick = () => { exp.scope = b.dataset.scope; pendingFile = null; syncExportUI(); };
 for (const b of document.querySelectorAll('[data-fmt]')) b.onclick = () => {
@@ -1262,6 +1294,7 @@ function applyLayout() {
   layoutBusy = true;
   try { layoutNow(); } finally { layoutBusy = false; }
 }
+window.facetRelayout = () => { if (!layoutBusy) applyLayout(); };
 function layoutNow() {
   const w = window.innerWidth, h = window.innerHeight;
   const root = document.documentElement;
@@ -1273,14 +1306,18 @@ function layoutNow() {
   naturalLayout = mode;
   // the Print screen always uses both halves of an open foldable, even with the parts list hidden
   const printing = !$('printSheet').hidden && !!bridge();
-  if (mode !== 'phone' && !paneOpen && !printing) mode = 'phone';
+  // ...and so do Recent, BOM and Export: they take the pane's screen, the model keeps the other
+  const docking = DOCKABLE.some((id) => !$(id).hidden);
+  if (mode !== 'phone' && !paneOpen && !printing && !docking) mode = 'phone';
   $('partsBtn').title = naturalLayout !== 'phone' ? 'Show parts list' : '';
   // Where the browser reports the fold, put the pane exactly on one side of it. Safari doesn't report
   // it, so a foldable-sized window (open iPhone Duo: 951 × 669 / 669 × 951) is split in exact halves,
   // one per screen; tablets and desktops keep a narrower pane.
   const foldable = Math.max(w, h) <= 1100 && Math.min(w, h) >= 560;
   if (foldable) root.dataset.foldable = w > h ? 'land' : 'port'; else delete root.dataset.foldable;
-  if (mode === 'split') root.style.setProperty('--pane-w', segs ? `${Math.round(segs[0].width)}px` : foldable ? `${Math.floor(w / 2)}px` : `${Math.round(Math.min(380, Math.max(300, w * 0.34)))}px`);
+  // (a docked BOM or Recent wants a little more room than the parts list on a tablet or desktop)
+  if (mode === 'split') root.style.setProperty('--pane-w', segs ? `${Math.round(segs[0].width)}px` : foldable ? `${Math.floor(w / 2)}px`
+    : docking ? `${Math.round(Math.min(520, Math.max(340, w * 0.4)))}px` : `${Math.round(Math.min(380, Math.max(300, w * 0.34)))}px`);
   if (mode === 'stack') root.style.setProperty('--pane-h', segs ? `${Math.round(h - segs[1].top)}px` : foldable ? `${Math.floor(h / 2)}px` : '46%');
 
   const changed = mode !== layout;
@@ -1295,11 +1332,16 @@ function layoutNow() {
     if (mode === 'phone') { app.insertBefore($('infoCard'), before); sheet.hidden = true; }
     else { sheet.append($('infoCard')); sheet.hidden = false; }
     $('scrim').hidden = true;
-    $('libSheet').hidden = true;
-    $('bomSheet').hidden = true;
-    for (const b of document.querySelectorAll('[data-sheet]')) b.setAttribute('aria-expanded', 'false');
+    if (mode === 'phone') {
+      // folded shut: a docked sheet would come back as a sheet over the model; close it instead
+      for (const id of DOCKABLE) $(id).hidden = true;
+      for (const b of document.querySelectorAll('[data-sheet]')) b.setAttribute('aria-expanded', 'false');
+    }
     if (model) { renderTree(); markTreeSelection(false); renderInfo(); }
   }
+  const dockId = mode !== 'phone' && DOCKABLE.find((id) => !$(id).hidden);
+  if (dockId) root.dataset.dock = dockId; else delete root.dataset.dock;
+  syncExportPreview();
   updateToolHeight();
   updateViewShift();
   syncTriad();

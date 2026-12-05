@@ -34,8 +34,9 @@ function inPoly(x, y, poly) {
 }
 
 export class PlateEditor {
-  constructor(canvas, { size = 256, exclude = [[0, 0], [18, 0], [18, 28], [0, 28]], onChange } = {}) {
+  constructor(canvas, { size = 256, exclude = [[0, 0], [18, 0], [18, 28], [0, 28]], onChange, locked = false } = {}) {
     this.cv = canvas;
+    this.locked = locked; // preview only: look around, nothing can be picked or moved
     this.size = size;
     this.exclude = exclude;
     this.items = [];
@@ -210,6 +211,15 @@ export class PlateEditor {
     this.plates = 1;
     this.active = 0;
     this.arrange();
+  }
+
+  // preview (locked editors): the bodies exactly as an export lays them out, nothing selected
+  show(bodies) {
+    this.setBodies(bodies, true);
+    this.sel = -1;
+    // centred like the export does it, even when too big for the plate (arrange would park it aside)
+    for (const it of this.items) { it.x = this.size / 2; it.y = this.size / 2; it.rot = 0; this._place(it); }
+    this.view('3d');
   }
 
   _makeItem(name, bodies) {
@@ -612,6 +622,7 @@ export class PlateEditor {
   }
 
   _down(e) {
+    if (this.locked) return; // the orbit controls take every touch
     this.fingers = (this.fingers || new Set()).add(e.pointerId);
     // a second finger during an orbit/zoom belongs to the orbit controls, never grabs a part
     if (this.fingers.size > 1 && !this.drag) { this.tapStart = null; return; }

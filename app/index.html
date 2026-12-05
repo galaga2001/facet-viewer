@@ -250,7 +250,10 @@
   .bom .desc { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
   .bom .mat { color: var(--muted); font-size: 12.5px; }
   .bom-name { display: flex; align-items: center; gap: 8px; }
-  @media (max-width: 520px) { .bom .mat { display: none; } }
+  /* the material column drops out on a phone, and in a docked pane too narrow for it */
+  :root[data-layout="phone"] .bom .mat { display: none; }
+  .bom-scroll { container-type: inline-size; }
+  @container (max-width: 400px) { .bom .mat { display: none; } }
   #bomSheet .head-actions .btn { height: 34px; box-shadow: none; border: 1px solid var(--line); }
 
   /* view cube corner: the cube is drawn by the 3D view into this box; grid size reads underneath */
@@ -458,13 +461,29 @@
 
   :root[data-layout="split"] .chip { top: calc(16px + env(safe-area-inset-top, 0px)); right: auto; left: calc(var(--pane-w) + 16px); }
   :root[data-layout="split"] .toast { left: calc(var(--pane-w) + (100% - var(--pane-w)) / 2); top: calc(16px + env(safe-area-inset-top, 0px)); }
-  :root[data-layout="split"] #libSheet, :root[data-layout="split"] #bomSheet {
-    left: calc(var(--pane-w) + 16px); right: 16px; top: 16px; bottom: 16px; max-height: none; border-radius: var(--r);
+  /* Recent, BOM and Export take the pane's screen (over the parts list) and leave the model on the
+     other one, instead of covering it or straddling the fold */
+  :root[data-layout="split"] .sheet.dockable {
+    top: 0; bottom: 0; left: 0; right: auto; width: var(--pane-w); max-height: none; border-radius: 0; z-index: 9;
+    border-right: 1px solid var(--line); box-shadow: none; padding-top: env(safe-area-inset-top, 0px); transform: none;
   }
-  :root[data-layout="stack"] #libSheet, :root[data-layout="stack"] #bomSheet { top: auto; height: var(--pane-h); max-height: none; border-radius: 0; }
-  :root[data-layout="split"] #exportSheet {
-    left: calc(var(--pane-w) + (100% - var(--pane-w)) / 2 - 230px); right: auto; width: 460px; max-width: calc(100% - var(--pane-w) - 32px);
-    top: auto; bottom: 16px; border-radius: var(--r);
+  :root[data-layout="stack"] .sheet.dockable {
+    top: auto; left: 0; right: 0; width: auto; height: var(--pane-h); max-height: none; border-radius: 0; z-index: 9;
+    border-top: 1px solid var(--line); box-shadow: none; transform: none;
+  }
+  :root[data-dock]:not([data-layout="phone"]) #scrim { display: none !important; }
+  /* Export's other screen: the file as it will come out, on the plate */
+  #exportStage { position: absolute; z-index: 7; background: var(--bg); }
+  :root[data-layout="phone"] #exportStage { display: none !important; }
+  :root[data-layout="split"] #exportStage { top: 0; bottom: 0; left: var(--pane-w); right: 0; }
+  :root[data-layout="stack"] #exportStage { top: 0; left: 0; right: 0; bottom: var(--pane-h); }
+  #exportCv { position: absolute; inset: 0; width: 100%; height: 100%; display: block; background: color-mix(in srgb, var(--bg) 80%, #7f8a96); touch-action: none; }
+  .exp-tag {
+    position: absolute; left: 50%; transform: translateX(-50%); bottom: max(14px, env(safe-area-inset-bottom, 0px)); margin: 0;
+    width: max-content; max-width: calc(100% - 32px); padding: 4px 12px; border-radius: 999px; text-align: center; pointer-events: none;
+    font-size: 12.5px; line-height: 1.35; color: var(--ink); background: color-mix(in srgb, var(--panel) 38%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+    -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2);
   }
   @media (min-width: 640px) {
     :root[data-layout="phone"] #exportSheet { left: 50%; right: auto; transform: translateX(-50%); width: 480px; }
@@ -681,6 +700,10 @@
   </section>
 
   <div id="plateStage"></div>
+  <div id="exportStage" hidden>
+    <canvas id="exportCv" aria-label="Preview of the exported file on a 256 mm plate. Drag to look around, pinch to zoom."></canvas>
+    <p class="exp-tag" id="exportTag"></p>
+  </div>
   <div class="scrim" id="scrim" hidden></div>
 
   <section class="sheet" id="partsSheet" hidden aria-label="Parts">
@@ -695,7 +718,7 @@
     </div>
   </section>
 
-  <section class="sheet" id="bomSheet" hidden aria-label="Bill of materials">
+  <section class="sheet dockable" id="bomSheet" hidden aria-label="Bill of materials">
     <div class="sheet-head">
       <div><h2>Bill of materials</h2><div class="sheet-sub" id="bomCount"></div></div>
       <div class="head-actions">
@@ -713,7 +736,7 @@
     <textarea id="bomText" class="vh" tabindex="-1" aria-hidden="true" readonly></textarea>
   </section>
 
-  <section class="sheet" id="exportSheet" hidden aria-label="Export">
+  <section class="sheet dockable" id="exportSheet" hidden aria-label="Export">
     <div class="sheet-head">
       <div><h2>Export</h2><div class="sheet-sub" id="exportSub"></div></div>
       <button class="icon-btn" type="button" data-close aria-label="Close export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -826,7 +849,7 @@
     </div>
   </section>
 
-  <section class="sheet" id="libSheet" hidden aria-label="Recent files">
+  <section class="sheet dockable" id="libSheet" hidden aria-label="Recent files">
     <div class="sheet-head">
       <div><h2>Recent</h2><div class="sheet-sub">Kept on this device only · Facet <span id="appVersion"></span></div></div>
       <button class="icon-btn" type="button" data-close aria-label="Close recent files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
