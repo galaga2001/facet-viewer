@@ -808,7 +808,7 @@ async function store(mode, fn) {
   return new Promise((res, rej) => {
     const tx = d.transaction('docs', mode);
     const out = fn(tx.objectStore('docs'));
-    tx.oncomplete = () => res(out.result ?? out);
+    tx.oncomplete = () => res(out?.result ?? out);
     tx.onerror = () => rej(tx.error);
   });
 }
