@@ -185,6 +185,63 @@ def _read_packet(sock):
     return head[0], body
 
 
+def printer_report(ip, serial, code, wait=12, quiet=False):
+    """Returns (login_ok, report dict or None): the printer's full status ("print" section of its
+    reply to pushall: gcode_state, ams trays, ...). Read only, same as printer_state."""
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    try:
+        raw = socket.create_connection((ip, 8883), timeout=8)
+        sock = ctx.wrap_socket(raw, server_hostname=ip)
+    except OSError as e:
+        if not quiet:
+            print(f'  Status connection failed: {e}')
+        return False, None
+    report = {}
+    try:
+        cid = f'facet-bridge-{int(time.time())}'
+        body = _mstr('MQTT') + bytes([4, 0xC2]) + (60).to_bytes(2, 'big') + _mstr(cid) + _mstr('bblp') + _mstr(code)
+        sock.sendall(_packet(0x10, body))
+        kind, ack = _read_packet(sock)
+        if kind != 0x20 or len(ack) < 2 or ack[1] != 0:
+            return False, None
+        sock.sendall(_packet(0x82, (1).to_bytes(2, 'big') + _mstr(f'device/{serial}/report') + b'\x00'))
+        req = json.dumps({'pushing': {'sequence_id': '0', 'command': 'pushall'}}).encode()
+        sock.sendall(_packet(0x30, _mstr(f'device/{serial}/request') + req))
+        end = time.time() + wait
+        sock.settimeout(1.0)
+        while time.time() < end:
+            try:
+                kind, body = _read_packet(sock)
+            except socket.timeout:
+                continue
+            if kind >> 4 != 3:
+                continue
+            tlen = int.from_bytes(body[:2], 'big')
+            payload = body[2 + tlen + (2 if kind & 0x06 else 0):]
+            try:
+                msg = json.loads(payload)
+            except ValueError:
+                continue
+            pr = msg.get('print')
+            if isinstance(pr, dict):
+                report.update(pr)
+                if 'ams' in pr and 'gcode_state' in report:   # the full status has arrived
+                    break
+        return True, report or None
+    except (OSError, ConnectionError, IndexError) as e:
+        if not quiet:
+            print(f'  Status read failed: {e}')
+        return False, report or None
+    finally:
+        try:
+            sock.sendall(b'\xe0\x00')   # DISCONNECT
+        except OSError:
+            pass
+        sock.close()
+
+
 def printer_state(ip, serial, code, wait=12):
     """Returns (login_ok, gcode_state or None). Only subscribes to status reports and asks for a
     full status message ("pushall"), the same request Bambu Studio sends when it connects."""

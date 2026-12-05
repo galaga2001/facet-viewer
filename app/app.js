@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Viewer } from './viewer.js';
 import { buildModel, isSolidWorksName, baseName } from './swfile.js';
 import { toSTL, to3MF, toSTEP } from './export.js';
+import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
@@ -694,13 +695,63 @@ async function pairWith(link) {
     return false;
   } finally { busy(null); }
 }
+// build plate (top view; drag to move, two fingers or "Turn 90°" to turn)
+const plateEd = new PlateEditor($('plateCv'), { onChange: () => { $('prResult').hidden = true; syncPlateUI(); } });
+pr.together = true;
+function buildPlate(force = true) {
+  const { bodies } = exportBodies(pr.scope);
+  // the same thing again (sheet closed and reopened): keep where the parts were put
+  const key = `${model.title}|${pr.scope}|${pr.scope === 'part' ? selected : ''}|${pr.together}|${bodies.length}`;
+  if (force || key !== pr.plateKey || !plateEd.items.length) plateEd.setBodies(bodies, pr.together);
+  pr.plateKey = key;
+  syncPlateUI();
+}
+function syncPlateUI() {
+  const many = exportBodies(pr.scope).bodies.length > 1;
+  $('plateMode').hidden = !many;
+  for (const x of document.querySelectorAll('[data-ptog]')) x.setAttribute('aria-pressed', String((x.dataset.ptog === '1') === pr.together));
+  const it = plateEd.selected();
+  $('plateRot').disabled = !it;
+  const bad = plateEd.problems();
+  $('plateNote').textContent = bad.length
+    ? `${bad.length === 1 ? bad[0].it.name : `${bad.length} parts`} ${bad.length === 1 ? 'is' : 'are'} ${bad[0].why}. Drag ${bad.length === 1 ? 'it' : 'them'} onto the plate${plateEd.items.length > 1 ? ' or tap Arrange' : ''}.`
+    : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}` : (plateEd.items.length > 1 ? 'Tap a part to pick it, then drag it.' : '');
+}
+for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; $('prResult').hidden = true; buildPlate(); };
+$('plateRot').onclick = () => plateEd.rotateSelected(90);
+$('plateArrange').onclick = () => plateEd.arrange();
+
 async function openPrint() {
   if (!model) return;
   setTool(null);
   pr.scope = selected ? 'part' : 'model';
   $('prResult').hidden = true;
   openSheet('printSheet');
+  if (bridge()) buildPlate(false);
   await syncPrint();
+}
+const fmtMin = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h ${m} min` : `${m} min`; };
+function filamentOptions(printer) {
+  const slots = (printer?.slots || []).filter((s) => !s.empty && s.preset);
+  const cur = $('prFilament').value;
+  const ams = slots.map((s) => `<option value="ams:${s.tray}">${esc(s.slot)} · ${esc(s.brand || s.type)} ${s.color ? `(${esc(colorName(s.color))})` : ''}</option>`).join('');
+  const all = pr.presets.filaments.map((x) => `<option value="p:${esc(x.name)}">${esc(x.name)}</option>`).join('');
+  $('prFilament').innerHTML = (ams ? `<optgroup label="Loaded in the printer">${ams}</optgroup>` : '') + `<optgroup label="All filament profiles">${all}</optgroup>`;
+  // default: the loaded spool that matches the usual filament (same profile, else same type)
+  const usual = pr.presets.defaults.filaments[0];
+  const def = slots.find((s) => s.preset === usual) || slots.find((s) => new RegExp(`\\b${s.type}\\b`, 'i').test(usual)) || slots[0];
+  $('prFilament').value = pr.filPicked && [...$('prFilament').options].some((o) => o.value === cur) ? cur
+    : def ? `ams:${def.tray}` : `p:${usual}`;
+}
+// rough everyday colour names for AMS spools
+function colorName(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 510, s = mx === mn ? 0 : (mx - mn) / (255 - Math.abs(mx + mn - 255));
+  if (s < 0.18) return l > 0.85 ? 'white' : l < 0.15 ? 'black' : 'grey';
+  let h = mx === r ? ((g - b) / (mx - mn)) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+  h = (h * 60 + 360) % 360;
+  const names = [[15, 'red'], [40, 'orange'], [70, 'yellow'], [165, 'green'], [200, 'cyan'], [255, 'blue'], [290, 'purple'], [335, 'pink'], [360, 'red']];
+  return names.find(([lim]) => h < lim)[1];
 }
 async function syncPrint() {
   const b = bridge();
@@ -710,32 +761,42 @@ async function syncPrint() {
   document.querySelector('[data-pscope="part"]').disabled = !selected;
   for (const x of document.querySelectorAll('[data-psup]')) x.setAttribute('aria-pressed', String(x.dataset.psup === pr.sup));
   if (!b) { $('printSub').textContent = 'Not connected to a PC'; return; }
+  if (!plateEd.items.length) buildPlate();
   $('printSub').textContent = `${b.pc} · checking…`;
   $('prNote').textContent = '';
   $('prSlice').disabled = !pr.presets;
   try {
-    pr.status = await bridgeCall('/api/status');
-    const p = pr.status.printers[0];
-    $('printSub').textContent = `${pr.status.pc} · ${p ? `${p.name} (${p.model})` : 'no printer seen yet'}`;
-    if (!pr.status.studio) $('prNote').textContent = 'Bambu Studio is not installed on the PC.';
     if (!pr.presets) {
       pr.presets = await bridgeCall('/api/presets');
       const opts = (list, def) => list.map((x) => `<option${x.name === def ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
       const mineFirst = (l) => [...l.filter((x) => x.mine), ...l.filter((x) => !x.mine)];
       $('prProcess').innerHTML = opts(mineFirst(pr.presets.processes), pr.presets.defaults.process);
-      $('prFilament').innerHTML = opts(mineFirst(pr.presets.filaments), pr.presets.defaults.filaments[0]);
       $('prBed').innerHTML = pr.presets.beds.map((x) => `<option${x === pr.presets.defaults.bed ? ' selected' : ''}>${esc(x)}</option>`).join('');
+      filamentOptions(null);
     }
     $('prSlice').disabled = false;
+    pr.status = await bridgeCall('/api/status');
+    const p = pr.status.printers[0];
+    let line = `${pr.status.pc} · no printer seen yet`;
+    if (p) {
+      line = `${p.name} (${p.model})`;
+      if (p.state === 'RUNNING' || p.state === 'PREPARE') line += ` · printing ${p.job || ''} ${p.percent ?? ''}%${p.minutes_left ? `, ${fmtMin(p.minutes_left)} left` : ''}`;
+      else if (p.state === 'PAUSE') line += ' · paused';
+      else if (p.state) line += ' · ready';
+    }
+    $('printSub').textContent = line;
+    if (p?.error) $('prNote').textContent = p.error;
+    if (!pr.status.studio) $('prNote').textContent = 'Bambu Studio is not installed on the PC.';
+    filamentOptions(p);
   } catch (e) {
     $('printSub').textContent = b.pc;
     $('prNote').textContent = e.message;
     if (!bridge()) syncPrint();
   }
 }
-for (const x of document.querySelectorAll('[data-pscope]')) x.onclick = () => { pr.scope = x.dataset.pscope; $('prResult').hidden = true; syncPrint(); };
+for (const x of document.querySelectorAll('[data-pscope]')) x.onclick = () => { pr.scope = x.dataset.pscope; $('prResult').hidden = true; buildPlate(); syncPrint(); };
 for (const x of document.querySelectorAll('[data-psup]')) x.onclick = () => { pr.sup = x.dataset.psup; $('prResult').hidden = true; syncPrint(); };
-for (const id of ['prProcess', 'prFilament', 'prBed']) $(id).onchange = () => { $('prResult').hidden = true; };
+for (const id of ['prProcess', 'prFilament', 'prBed']) $(id).onchange = () => { $('prResult').hidden = true; if (id === 'prFilament') pr.filPicked = true; };
 $('printBtn').onclick = openPrint;
 $('pairGo').onclick = async () => { if (await pairWith($('pairLink').value.trim())) { $('pairLink').value = ''; pr.presets = null; syncPrint(); } };
 $('prUnpair').onclick = async () => {
@@ -745,15 +806,19 @@ $('prUnpair').onclick = async () => {
   syncPrint();
 };
 $('prSlice').onclick = async () => {
-  const { name, bodies } = exportBodies(pr.scope);
+  const { name } = exportBodies(pr.scope);
+  const bodies = plateEd.placedBodies();
   if (!bodies.length) { toast('Nothing to print: every part is hidden.'); return; }
-  const q = new URLSearchParams({ name: `${name}.3mf`, process: $('prProcess').value, filament: $('prFilament').value, bed: $('prBed').value });
+  const fv = $('prFilament').value;
+  const slot = fv.startsWith('ams:') ? pr.status?.printers[0]?.slots.find((s) => `ams:${s.tray}` === fv) : null;
+  const q = new URLSearchParams({ name: `${name}.3mf`, process: $('prProcess').value, filament: slot ? slot.preset : fv.slice(2), bed: $('prBed').value, arrange: '0' });
+  if (slot?.color) q.append('color', slot.color);
   q.append('set', `enable_support=${pr.sup}`);
   $('prSlice').disabled = true;
   $('prNote').textContent = 'Slicing on your PC…';
   $('prResult').hidden = true;
   try {
-    const blob = to3MF(bodies, { zUp: true, plate: true });
+    const blob = to3MF(bodies, { placed: true });
     const job = await bridgeCall(`/api/slice?${q}`, { method: 'POST', body: blob, type: 'application/octet-stream' });
     const plate = job.plates[0];
     const h = Math.floor(plate.seconds / 3600), m = Math.round((plate.seconds % 3600) / 60);

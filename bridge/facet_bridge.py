@@ -157,12 +157,12 @@ class Presets:
                 d['compatible_printers'] = compat + [base]
         for k, v in (overrides or {}).items():
             # keep the shape the preset uses (lists per extruder / per filament)
-            d[k] = [v] * len(d[k]) if isinstance(d.get(k), list) else v
+            d[k] = v if isinstance(v, list) else [v] * len(d[k]) if isinstance(d.get(k), list) else v
         return d
 
 
 def slice_model(model, out=None, machine=None, process=None, filaments=None, bed=None, overrides=None,
-                arrange=True, orient=False, presets=None, log=print):
+                arrange=True, orient=False, presets=None, log=print, filament_colors=None):
     """Slice `model` (.3mf/.stl/.step/.obj). Returns a summary dict; the sliced
     plate (a .gcode.3mf the printer can run) is written to `out`."""
     presets = presets or Presets()
@@ -185,7 +185,9 @@ def slice_model(model, out=None, machine=None, process=None, filaments=None, bed
         ffiles = []
         for i, f in enumerate(filaments):
             fp = work / f'filament{i + 1}.json'
-            fp.write_text(json.dumps(presets.flat('filament', f, printer=machine), indent=1), encoding='utf-8')
+            col = (filament_colors or [None] * len(filaments))[i] if i < len(filament_colors or []) else None
+            fo = {'filament_colour': [col], 'default_filament_colour': [col]} if col and re.fullmatch(r'#[0-9A-Fa-f]{6}', col) else None
+            fp.write_text(json.dumps(presets.flat('filament', f, fo, printer=machine), indent=1), encoding='utf-8')
             ffiles.append(str(fp))
         outdir = work / 'out'
         outdir.mkdir()

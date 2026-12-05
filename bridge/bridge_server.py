@@ -163,6 +163,90 @@ class PresetCache:
             self.lists[key] = [{'name': n, 'mine': n in p.user[kind]} for n in p.names(kind, printer=machine)]
         return self.lists[key]
 
+    def filament_for(self, idx, ftype, machine):
+        """The filament preset for an AMS spool: same Bambu filament id, made for this printer if
+        possible; else Generic <type>."""
+        p = self.get()
+        key = ('fid', machine)
+        if key not in self.lists:
+            by_id = {}
+            for item in self.names('filament', machine):
+                fid = p.resolve('filament', item['name']).get('filament_id')
+                if fid:
+                    by_id.setdefault(fid, []).append(item['name'])
+            self.lists[key] = by_id
+        model = machine.split(' 0.')[0].replace('Bambu Lab ', '')  # "P1S"
+        cands = self.lists[key].get(idx or '', [])
+        rank = lambda n: (f'@BBL {model}' not in n, '@BBL X1C' not in n, len(n))  # noqa: E731
+        if cands:
+            return sorted(cands, key=rank)[0]
+        generic = [i['name'] for i in self.names('filament', machine) if i['name'].lower().startswith(f'generic {ftype.lower()} ')
+                   or i['name'].lower() == f'generic {ftype.lower()}']
+        return sorted(generic, key=rank)[0] if generic else None
+
+
+class PrinterStatus:
+    """Reads a printer's status over its local MQTT port (read only: subscribe + pushall, the same
+    request Bambu Studio sends), at most every 20 s. Uses the access code Bambu Studio saved; the
+    code stays in memory and is never logged or sent anywhere else."""
+
+    def __init__(self):
+        self.cache = {}
+
+    def get(self, printer):
+        import test_sd_upload as bambu
+        serial = printer['serial']
+        hit = self.cache.get(serial)
+        if hit and time.time() - hit[0] < 20:
+            return hit[1]
+        code = bambu.saved_codes().get(serial)
+        if not code:
+            out = {'error': 'Bambu Studio on this PC has no saved access code for this printer.'}
+        else:
+            ok, rep = bambu.printer_report(printer['ip'], serial, code, quiet=True)
+            out = {'error': 'The printer refused the saved access code.'} if not ok else ({'report': rep} if rep else {'error': 'no answer'})
+        self.cache[serial] = (time.time(), out)
+        return out
+
+
+def _hex(c):
+    c = (c or '').strip()
+    return '#' + c[:6].upper() if len(c) >= 6 else None
+
+
+def describe_printer(p, st, presets, machine):
+    """What the phone needs: state, progress, AMS slots with matching presets."""
+    out = {k: p[k] for k in ('serial', 'name', 'model', 'last_seen') if k in p}
+    if 'error' in st:
+        out['error'] = st['error']
+        return out
+    rep = st['report']
+    out['state'] = rep.get('gcode_state')
+    if out['state'] in ('RUNNING', 'PAUSE', 'PREPARE'):
+        out['job'] = rep.get('subtask_name') or ''
+        out['percent'] = rep.get('mc_percent')
+        out['minutes_left'] = rep.get('mc_remaining_time')
+    slots = []
+    for unit in (rep.get('ams') or {}).get('ams') or []:
+        u = int(unit.get('id', 0))
+        for t in unit.get('tray') or []:
+            n = int(t.get('id', 0))
+            slot = {'slot': f'{"ABCD"[u % 4]}{n + 1}', 'tray': u * 4 + n}
+            if not t.get('tray_type'):
+                slot['empty'] = True
+            else:
+                slot.update({'type': t['tray_type'], 'color': _hex(t.get('tray_color')),
+                             'brand': t.get('tray_sub_brands') or '', 'id': t.get('tray_info_idx') or '',
+                             'preset': presets.filament_for(t.get('tray_info_idx'), t['tray_type'], machine)})
+            slots.append(slot)
+    vt = rep.get('vt_tray') or {}
+    if vt.get('tray_type'):
+        slots.append({'slot': 'Ext', 'tray': 254, 'type': vt['tray_type'], 'color': _hex(vt.get('tray_color')),
+                      'brand': vt.get('tray_sub_brands') or '', 'id': vt.get('tray_info_idx') or '',
+                      'preset': presets.filament_for(vt.get('tray_info_idx'), vt['tray_type'], machine)})
+    out['slots'] = slots
+    return out
+
 
 # ---------------------------------------------------------------- HTTP
 
@@ -293,12 +377,13 @@ class Handler(BaseHTTPRequestHandler):
             studio = str(fb.studio_exe())
         except SystemExit:
             studio = None
+        machine = fb.DEFAULTS['machine']
         return self._send(200, {
             'pc': os.environ.get('COMPUTERNAME', 'PC'),
             'version': VERSION,
             'device': dev['name'],
             'studio': bool(studio),
-            'printers': [{k: p[k] for k in ('serial', 'name', 'model', 'last_seen') if k in p} for p in printers],
+            'printers': [describe_printer(p, self.server.status.get(p), self.server.presets, machine) for p in printers],
             'busy': _slice_lock.locked(),
         })
 
@@ -329,6 +414,8 @@ class Handler(BaseHTTPRequestHandler):
                                filaments=q.get('filament') or None,
                                bed=(q.get('bed') or [None])[0],
                                overrides=overrides, orient=(q.get('orient') or ['0'])[0] == '1',
+                               arrange=(q.get('arrange') or ['1'])[0] == '1',
+                               filament_colors=q.get('color') or None,
                                presets=self.server.presets.get(), log=log)
         except (RuntimeError, KeyError, ValueError) as e:
             shutil.rmtree(jdir, ignore_errors=True)
@@ -373,6 +460,7 @@ def serve(port=PORT):
     srv.daemon_threads = True
     srv.presets = PresetCache()
     srv.watch = PrinterWatch()
+    srv.status = PrinterStatus()
     srv.watch.start()
     # read the presets once now, so the phone's first Print screen opens quickly
     threading.Thread(target=lambda: [srv.presets.names(k, fb.DEFAULTS['machine']) for k in ('process', 'filament')],

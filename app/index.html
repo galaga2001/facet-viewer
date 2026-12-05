@@ -1,3 +1,4 @@
+<meta charset="utf-8">
 <title>Facet CAD Viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#e9edf1">
@@ -167,6 +168,8 @@
   #pairBox .search { margin: 0; }
   .tp-foot code { font: 500 12px/1.4 var(--font-mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 5px; border-radius: 5px; }
   .pr-row { display: flex; align-items: center; gap: 10px; }
+  #plateCv { --plate: #3b4148; width: min(100%, 420px, 46vh); aspect-ratio: 1; border-radius: 10px; display: block; cursor: grab; }
+  #plateNote:empty { display: none; }
   .pr-row select {
     flex: 1; min-width: 0; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
     padding: 0 10px; font: inherit; font-size: 16px;
@@ -674,6 +677,16 @@
           <button type="button" class="seg-btn" data-pscope="model" aria-pressed="false">Whole model</button>
         </div>
       </div>
+      <canvas id="plateCv" aria-label="Build plate seen from above. Drag a part to move it, twist with two fingers to turn it."></canvas>
+      <div class="tp-row">
+        <div class="seg" role="group" aria-label="Assembly on the plate" id="plateMode">
+          <button type="button" class="seg-btn" data-ptog="1" aria-pressed="true">As assembled</button>
+          <button type="button" class="seg-btn" data-ptog="0" aria-pressed="false">Separate parts</button>
+        </div>
+        <button type="button" class="seg-btn" id="plateRot">Turn 90°</button>
+        <button type="button" class="seg-btn" id="plateArrange">Arrange</button>
+      </div>
+      <p class="tp-foot" id="plateNote"></p>
       <label class="pr-row"><span class="tp-label">Quality</span><select id="prProcess"></select></label>
       <label class="pr-row"><span class="tp-label">Filament</span><select id="prFilament"></select></label>
       <label class="pr-row"><span class="tp-label">Plate</span><select id="prBed"></select></label>

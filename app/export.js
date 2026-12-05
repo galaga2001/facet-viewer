@@ -7,7 +7,9 @@ import * as THREE from 'three';
 // SOLIDWORKS is Y-up; slicers are Z-up. (x, y, z) -> (x, -z, y)
 const Z_UP = new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
 
-function prepare(bodies, { zUp, plate }) {
+function prepare(bodies, { zUp, plate, placed }) {
+  // placed: matrices already in plate millimetres (from plate.js), keep them exactly
+  if (placed) return bodies.map((b) => ({ ...b, m: b.matrix.clone() }));
   const toMm = new THREE.Matrix4().makeScale(1000, 1000, 1000);
   const fix = zUp ? toMm.clone().multiply(Z_UP) : toMm;
   const out = bodies.map((b) => ({ ...b, m: fix.clone().multiply(b.matrix) }));
