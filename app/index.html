@@ -169,7 +169,7 @@
   .tp-foot code { font: 500 12px/1.4 var(--font-mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 5px; border-radius: 5px; }
   .pr-row { display: flex; align-items: center; gap: 10px; }
   #plateCv {
-    --plate: #3b4148; width: min(100%, 420px, 46vh); aspect-ratio: 1; border-radius: 10px; display: block; cursor: grab;
+    background: color-mix(in srgb, var(--bg) 80%, #7f8a96); width: min(100%, 460px, 48vh); aspect-ratio: 1; border-radius: 10px; display: block; cursor: grab;
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
   #plateBlock { display: flex; flex-direction: column; gap: 12px; }
@@ -186,7 +186,8 @@
   }
   :root[data-printing][data-paired][data-layout="stack"] #plateStage { top: 0; left: 0; right: 0; bottom: var(--pane-h); padding-top: max(12px, env(safe-area-inset-top, 0px)); }
   #plateStage #plateBlock { align-items: center; }
-  #plateStage #plateCv { width: var(--plate-size, 400px); max-width: none; }
+  #plateStage #plateCv { width: var(--plate-w, 400px); height: var(--plate-h, 400px); aspect-ratio: auto; max-width: none; }
+  #plateStage #plateBlock { width: 100%; }
   #plateStage .tp-row { justify-content: center; }
   :root[data-printing]:not([data-layout="phone"]) #scrim { display: none !important; }
   :root[data-printing][data-layout="split"] #printSheet {
@@ -706,14 +707,22 @@
       </div>
       <div id="plateHome"></div>
       <div id="plateBlock">
-        <canvas id="plateCv" aria-label="Build plate seen from above. Drag a part to move it, twist with two fingers to turn it."></canvas>
+        <canvas id="plateCv" aria-label="Build plate in 3D. Drag a part to slide it, drag empty space to look around, pinch to zoom, hold a part and twist a second finger to turn it."></canvas>
         <div class="tp-row">
           <div class="seg" role="group" aria-label="Assembly on the plate" id="plateMode">
             <button type="button" class="seg-btn" data-ptog="1" aria-pressed="true">As assembled</button>
             <button type="button" class="seg-btn" data-ptog="0" aria-pressed="false">Separate parts</button>
           </div>
-          <button type="button" class="seg-btn" id="plateRot">Turn 90°</button>
           <button type="button" class="seg-btn" id="plateArrange">Arrange</button>
+          <div class="seg" role="group" aria-label="View">
+            <button type="button" class="seg-btn" data-pview="3d" aria-pressed="true">3D</button>
+            <button type="button" class="seg-btn" data-pview="top" aria-pressed="false">Top</button>
+          </div>
+        </div>
+        <div class="tp-row">
+          <button type="button" class="seg-btn" id="plateRot">Turn 90°</button>
+          <button type="button" class="seg-btn" id="plateLay" aria-pressed="false">Lay flat</button>
+          <button type="button" class="seg-btn" id="plateUpright">As modelled</button>
         </div>
         <p class="tp-foot" id="plateNote"></p>
       </div>

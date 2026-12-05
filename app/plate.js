@@ -1,12 +1,16 @@
-// Build plate editor: a top view of the printer's plate where parts can be dragged and turned
-// before slicing. Plate units are millimetres, origin at the front-left corner, Z up (Bambu layout).
+// Build plate editor in 3D: the printer's plate with the parts on it, ready to slice.
+// One finger on a part slides it across the plate; on empty space it orbits the view; two fingers
+// zoom and pan; holding a part and twisting a second finger turns it. "Lay flat" turns the next
+// tapped face down onto the plate. Plate units are millimetres, origin at the front-left corner,
+// Z up (Bambu layout).
 import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 // SOLIDWORKS-style Y-up metres -> slicer Z-up millimetres (same as export.js)
 const TO_PLATE = new THREE.Matrix4().makeScale(1000, 1000, 1000)
   .multiply(new THREE.Matrix4().set(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1));
 const GAP = 4; // mm between parts when arranging
-const PX_PER_MM = 3; // resolution of each part's top-view picture
+const DOWN = new THREE.Vector3(0, 0, -1);
 
 function hull(pts) {
   // monotone chain on [x, y] pairs
@@ -28,73 +32,6 @@ function inPoly(x, y, poly) {
   return inside;
 }
 
-function shade(hex, k) {
-  const n = parseInt((hex || '#aab5c0').slice(1), 16);
-  const c = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => Math.round(Math.min(255, v * k)));
-  return `rgb(${c[0]},${c[1]},${c[2]})`;
-}
-
-// One movable thing on the plate: a single part, or several kept together.
-function makeItem(name, bodies) {
-  const v = new THREE.Vector3();
-  const box = new THREE.Box3();
-  const world = bodies.map((b) => {
-    const m = TO_PLATE.clone().multiply(b.matrix);
-    const p = b.mesh.positions;
-    const w = new Float32Array(p.length);
-    for (let i = 0; i < p.length; i += 3) {
-      v.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(m);
-      w[i] = v.x; w[i + 1] = v.y; w[i + 2] = v.z;
-      box.expandByPoint(v);
-    }
-    return { b, m, w };
-  });
-  const cx = (box.min.x + box.max.x) / 2, cy = (box.min.y + box.max.y) / 2;
-  const base = new THREE.Matrix4().makeTranslation(-cx, -cy, -box.min.z);
-  // footprint outline (convex) for picking and fit checks, from points on a 0.5 mm grid
-  const seen = new Set();
-  const pts = [];
-  for (const { w } of world) {
-    for (let i = 0; i < w.length; i += 3) {
-      const x = Math.round((w[i] - cx) * 2) / 2, y = Math.round((w[i + 1] - cy) * 2) / 2;
-      const k = `${x},${y}`;
-      if (!seen.has(k)) { seen.add(k); pts.push([x, y]); }
-    }
-  }
-  const outline = hull(pts);
-  // top-view picture: upward-facing triangles, lit by how flat they face up
-  const wmm = box.max.x - box.min.x, hmm = box.max.y - box.min.y;
-  const s = Math.min(PX_PER_MM, 2048 / Math.max(wmm, hmm, 1));
-  const cv = document.createElement('canvas');
-  cv.width = Math.max(2, Math.ceil(wmm * s) + 2);
-  cv.height = Math.max(2, Math.ceil(hmm * s) + 2);
-  const g = cv.getContext('2d');
-  const tris = [];
-  const a = new THREE.Vector3(), b2 = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3(), e = new THREE.Vector3();
-  for (const { b, w } of world) {
-    const idx = b.mesh.indices;
-    for (let t = 0; t < idx.length; t += 3) {
-      a.fromArray(w, idx[t] * 3); b2.fromArray(w, idx[t + 1] * 3); c.fromArray(w, idx[t + 2] * 3);
-      n.subVectors(b2, a).cross(e.subVectors(c, a));
-      const len = n.length();
-      if (!len || n.z <= 0) continue;
-      tris.push([a.x, a.y, b2.x, b2.y, c.x, c.y, Math.max(a.z, b2.z, c.z), n.z / len, b.color]);
-    }
-  }
-  tris.sort((p, q) => p[6] - q[6]); // low first, so higher faces cover them
-  const X = (x) => (x - box.min.x) * s + 1, Y = (y) => (box.max.y - y) * s + 1;
-  for (const [x1, y1, x2, y2, x3, y3, , nz, col] of tris) {
-    g.fillStyle = shade(col, 0.55 + 0.45 * nz);
-    g.beginPath(); g.moveTo(X(x1), Y(y1)); g.lineTo(X(x2), Y(y2)); g.lineTo(X(x3), Y(y3)); g.closePath();
-    g.fill();
-    g.strokeStyle = g.fillStyle; g.lineWidth = 0.6; g.stroke(); // close hairline gaps between triangles
-  }
-  return {
-    name, bodies: world.map(({ b, m }) => ({ ...b, m })), base, outline, pic: cv, picScale: s,
-    w: wmm, h: hmm, x: 128, y: 128, rot: 0,
-  };
-}
-
 export class PlateEditor {
   constructor(canvas, { size = 256, exclude = [[0, 0], [18, 0], [18, 28], [0, 28]], onChange } = {}) {
     this.cv = canvas;
@@ -102,14 +39,42 @@ export class PlateEditor {
     this.exclude = exclude;
     this.items = [];
     this.sel = -1;
+    this.layMode = false;
     this.onChange = onChange || (() => {});
     this.pointers = new Map();
-    canvas.style.touchAction = 'none';
-    canvas.addEventListener('pointerdown', (e) => this._down(e));
+
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true }));
+    r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    r.setClearColor(0x000000, 0); // the canvas's CSS background shows through (follows light / dark)
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
+    this.camera.up.set(0, 0, 1);
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x50555c, 2.2));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(-150, -250, 400);
+    this.scene.add(sun);
+    this._buildPlate();
+    this.parts = new THREE.Group();
+    this.scene.add(this.parts);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.target.set(size / 2, size / 2, 0);
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.02; // stay above the plate
+    this.controls.minDistance = 40;
+    this.controls.maxDistance = 1500;
+    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    this.controls.addEventListener('change', () => this.draw());
+    this.controls.addEventListener('start', () => { this.viewName = null; }); // looked around: keep that view on resize
+    this.view('3d');
+
+    // our handler must run before the orbit controls see the touch: listen on the parent, capture phase
+    const host = canvas.parentElement;
+    host.addEventListener('pointerdown', (e) => { if (e.target === canvas) this._down(e); }, true);
     canvas.addEventListener('pointermove', (e) => this._move(e));
     for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, (e) => this._up(e));
     // iOS Safari: inside a scrolling sheet it starts scrolling (and cancels the pointer) unless the
     // touch itself is refused; touch-action alone is not enough there
+    canvas.style.touchAction = 'none';
     const stop = (e) => { if (e.cancelable) e.preventDefault(); };
     canvas.addEventListener('touchstart', stop, { passive: false });
     canvas.addEventListener('touchmove', stop, { passive: false });
@@ -118,13 +83,107 @@ export class PlateEditor {
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
-  // bodies: [{ name, color, mesh, matrix (metres, model coords) }]
+  _buildPlate() {
+    const S = this.size;
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.BoxGeometry(S + 8, S + 8, 3), new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.9 }));
+    base.position.set(S / 2, S / 2, -1.52);
+    g.add(base);
+    const top = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.95 }));
+    top.position.set(S / 2, S / 2, 0);
+    g.add(top);
+    const lines = [];
+    for (let mm = 10; mm < S; mm += 10) lines.push(mm, 0, 0.05, mm, S, 0.05, 0, mm, 0.05, S, mm, 0.05);
+    const grid = new THREE.BufferGeometry();
+    grid.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
+    g.add(new THREE.LineSegments(grid, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12 })));
+    const major = [];
+    for (let mm = 50; mm < S; mm += 50) major.push(mm, 0, 0.06, mm, S, 0.06, 0, mm, 0.06, S, mm, 0.06);
+    const mg = new THREE.BufferGeometry();
+    mg.setAttribute('position', new THREE.Float32BufferAttribute(major, 3));
+    g.add(new THREE.LineSegments(mg, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })));
+    if (this.exclude) {
+      // the corner the printer keeps clear (purge chute / cutter)
+      const sh = new THREE.Shape(this.exclude.map(([x, y]) => new THREE.Vector2(x, y)));
+      const ex = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16 }));
+      ex.position.z = 0.08;
+      g.add(ex);
+    }
+    // a lip along the front edge, so it is clear which way the plate faces
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(S * 0.4, 4, 2), new THREE.MeshStandardMaterial({ color: 0x8a939c }));
+    lip.position.set(S / 2, -4, 0);
+    g.add(lip);
+    this.scene.add(g);
+  }
+
+  // bodies: [{ name, color, mesh: {positions, normals, indices}, matrix (metres, model coords) }]
   setBodies(bodies, together) {
-    this.items = together && bodies.length > 1
-      ? [makeItem('Assembly', bodies)]
-      : bodies.map((b) => makeItem(b.name, [b]));
+    for (const it of this.items) it.group.removeFromParent();
+    for (const it of this.items) for (const b of it.bodies) { b.geo.dispose(); b.mat.dispose(); }
+    const groups = together && bodies.length > 1 ? [['Assembly', bodies]] : bodies.map((b) => [b.name, [b]]);
+    this.items = groups.map(([name, list]) => this._makeItem(name, list));
     this.sel = this.items.length === 1 ? 0 : -1;
+    this.layMode = false;
     this.arrange();
+  }
+
+  _makeItem(name, bodies) {
+    const it = { name, x: this.size / 2, y: this.size / 2, rot: 0, tilt: new THREE.Matrix4(), group: new THREE.Group() };
+    it.bodies = bodies.map((b) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(b.mesh.positions, 3));
+      if (b.mesh.normals) geo.setAttribute('normal', new THREE.BufferAttribute(b.mesh.normals, 3));
+      geo.setIndex(new THREE.BufferAttribute(b.mesh.indices, 1));
+      if (!b.mesh.normals) geo.computeVertexNormals();
+      const mat = new THREE.MeshStandardMaterial({ color: b.color || '#aab5c0', roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.matrixAutoUpdate = false;
+      it.group.add(mesh);
+      return { name: b.name, color: b.color, mesh: b.mesh, m: TO_PLATE.clone().multiply(b.matrix), geo, mat, obj: mesh };
+    });
+    for (const b of it.bodies) b.obj.userData.item = it;
+    this.parts.add(it.group);
+    this._shape(it);
+    return it;
+  }
+
+  // footprint, base shift (centre on its own origin, sitting on z = 0) for the current tilt
+  _shape(it) {
+    const v = new THREE.Vector3();
+    const box = new THREE.Box3();
+    const all = [];
+    for (const b of it.bodies) {
+      const m = it.tilt.clone().multiply(b.m);
+      const p = b.mesh.positions;
+      const w = new Float32Array(p.length);
+      for (let i = 0; i < p.length; i += 3) {
+        v.set(p[i], p[i + 1], p[i + 2]).applyMatrix4(m);
+        w[i] = v.x; w[i + 1] = v.y; w[i + 2] = v.z;
+        box.expandByPoint(v);
+      }
+      all.push(w);
+    }
+    const cx = (box.min.x + box.max.x) / 2, cy = (box.min.y + box.max.y) / 2;
+    it.base = new THREE.Matrix4().makeTranslation(-cx, -cy, -box.min.z);
+    it.height = box.max.z - box.min.z;
+    const seen = new Set();
+    const pts = [];
+    for (const w of all) {
+      for (let i = 0; i < w.length; i += 3) {
+        const x = Math.round((w[i] - cx) * 2) / 2, y = Math.round((w[i + 1] - cy) * 2) / 2;
+        const k = `${x},${y}`;
+        if (!seen.has(k)) { seen.add(k); pts.push([x, y]); }
+      }
+    }
+    it.outline = hull(pts);
+    for (const b of it.bodies) b.obj.matrix.copy(it.base).multiply(it.tilt).multiply(b.m);
+    this._place(it);
+  }
+
+  _place(it) {
+    it.group.position.set(it.x, it.y, 0);
+    it.group.rotation.set(0, 0, (it.rot * Math.PI) / 180);
+    it.group.updateMatrixWorld(true);
   }
 
   // shelf packing, biggest first, the whole group centred on the plate
@@ -133,12 +192,11 @@ export class PlateEditor {
     const rows = [];
     let row = { y: 0, h: 0, w: 0, list: [] };
     for (const i of order) {
-      const it = this.items[i];
-      const bb = this._bounds(it, 0, 0);
+      const bb = this._bounds(this.items[i], 0, 0);
       const w = bb.maxX - bb.minX, h = bb.maxY - bb.minY;
       if (row.list.length && row.w + GAP + w > this.size) { rows.push(row); row = { y: row.y + row.h + GAP, h: 0, w: 0, list: [] }; }
       const x0 = row.list.length ? row.w + GAP : 0;
-      row.list.push({ i, x0, w, h, bb });
+      row.list.push({ i, x0, h, bb });
       row.w = x0 + w;
       row.h = Math.max(row.h, h);
     }
@@ -146,12 +204,12 @@ export class PlateEditor {
     const totalH = rows[rows.length - 1].y + rows[rows.length - 1].h;
     for (const r of rows) {
       const left = (this.size - r.w) / 2;
+      const top = (this.size + totalH) / 2 - r.y;
       for (const { i, x0, h, bb } of r.list) {
         const it = this.items[i];
-        // place the bounds' lower-left at (left + x0, bottom of the row), rows stacked from the back
-        const top = (this.size + totalH) / 2 - r.y;
         it.x = left + x0 - bb.minX;
         it.y = top - r.h + (r.h - h) / 2 - bb.minY;
+        this._place(it);
       }
     }
     this.draw();
@@ -162,11 +220,42 @@ export class PlateEditor {
     const it = this.items[this.sel];
     if (!it) return;
     it.rot = (((it.rot + deg) % 360) + 360) % 360;
+    this._place(it);
+    this.draw();
+    this.onChange();
+  }
+
+  // next tap on a face lays that face on the plate
+  setLayMode(on) { this.layMode = !!on; this.onChange(); }
+
+  // back to the way the part sits in the model
+  resetTilt() {
+    const it = this.items[this.sel];
+    if (!it) return;
+    it.tilt.identity();
+    this._shape(it);
     this.draw();
     this.onChange();
   }
 
   selected() { return this.items[this.sel] || null; }
+
+  // 'top' = straight down (like a layout sketch), '3d' = from the front-left, above
+  view(name) {
+    this.viewName = name;
+    const S = this.size, c = this.controls;
+    c.target.set(S / 2, S / 2, 0);
+    const dir = name === 'top' ? new THREE.Vector3(0, -0.0001, 1) : new THREE.Vector3(-0.3, -1, 0.9);
+    // far enough back that the whole plate fits, whatever the screen shape
+    const vf = THREE.MathUtils.degToRad(this.camera.fov);
+    const hf = 2 * Math.atan(Math.tan(vf / 2) * (this.camera.aspect || 1));
+    const radius = S * (name === 'top' ? 0.6 : 0.66);
+    const d = radius / Math.sin(Math.min(vf, hf) / 2);
+    this.camera.position.copy(c.target).addScaledVector(dir.normalize(), d);
+    this.camera.lookAt(c.target);
+    c.update();
+    this.draw();
+  }
 
   // parts that stick out of the plate or into the no-print corner
   problems() {
@@ -185,7 +274,7 @@ export class PlateEditor {
     for (const it of this.items) {
       const place = new THREE.Matrix4().makeTranslation(it.x, it.y, 0)
         .multiply(new THREE.Matrix4().makeRotationZ((it.rot * Math.PI) / 180))
-        .multiply(it.base);
+        .multiply(it.base).multiply(it.tilt);
       for (const b of it.bodies) out.push({ name: b.name, color: b.color, mesh: b.mesh, matrix: place.clone().multiply(b.m) });
     }
     return out;
@@ -215,148 +304,161 @@ export class PlateEditor {
     return inPoly(exMaxX / 2, exMaxY / 2, p);
   }
 
-  _scale() { return this.cv.clientWidth / this.size; }
-
-  _toPlate(e) {
+  _ray(e) {
     const r = this.cv.getBoundingClientRect();
-    const s = r.width / this.size;
-    return [(e.clientX - r.left) / s, this.size - (e.clientY - r.top) / s];
+    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    return ray;
+  }
+
+  _planeHit(ray, z) {
+    const p = new THREE.Vector3();
+    return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), p) ? p : null;
+  }
+
+  _pick(ray) {
+    const hits = ray.intersectObjects(this.parts.children, true);
+    return hits.length ? hits[0] : null;
   }
 
   _down(e) {
-    try { this.cv.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
-    const [x, y] = this._toPlate(e);
-    this.pointers.set(e.pointerId, [x, y]);
-    if (this.pointers.size === 1) {
-      let hit = -1;
-      for (let i = this.items.length - 1; i >= 0; i--) {
-        if (inPoly(x, y, this._pts(this.items[i], this.items[i].x, this.items[i].y))) { hit = i; break; }
+    this.fingers = (this.fingers || new Set()).add(e.pointerId);
+    // a second finger during an orbit/zoom belongs to the orbit controls, never grabs a part
+    if (this.fingers.size > 1 && !this.drag) { this.tapStart = null; return; }
+    const ray = this._ray(e);
+    if (this.pointers.size === 0) {
+      const hit = this._pick(ray);
+      this.tapStart = { x: e.clientX, y: e.clientY, hit: !!hit };
+      if (!hit) { this.drag = null; return; } // empty space: the orbit controls take it
+      const it = hit.object.userData.item;
+      this.sel = this.items.indexOf(it);
+      if (this.layMode) {
+        this._layFlat(it, hit);
+        e.stopPropagation();
+        e.preventDefault();
+        return;
       }
-      if (hit < 0) {
-        // a fingertip near a small part still picks it (within ~22 screen pixels)
-        const tol = 22 / this._scale();
-        let best = tol;
-        this.items.forEach((it, i) => {
-          const b = this._bounds(it, it.x, it.y);
-          const d = Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minY - y, 0, y - b.maxY));
-          if (d < best) { best = d; hit = i; }
-        });
-      }
-      this.sel = hit;
-      if (hit >= 0) {
-        // the picked part goes on top
-        const [it] = this.items.splice(hit, 1);
-        this.items.push(it);
-        this.sel = this.items.length - 1;
-        this.drag = { dx: it.x - x, dy: it.y - y };
-      } else this.drag = null;
+      // hold the part: no orbiting while it moves
+      e.stopPropagation();
+      this.controls.enabled = false;
+      try { this.cv.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+      const z = Math.min(hit.point.z, it.height);
+      const p = this._planeHit(ray, z) || hit.point;
+      this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
+      this.drag = { z, dx: it.x - p.x, dy: it.y - p.y };
       this.twist = null;
-      this.draw();
+      this._paintSelection();
       this.onChange();
-    } else if (this.pointers.size === 2 && this.sel >= 0) {
+    } else if (this.drag && this.pointers.size === 1) {
+      // second finger while holding a part: twist to turn it
+      e.stopPropagation();
+      try { this.cv.setPointerCapture(e.pointerId); } catch (err) { /* pointer already gone */ }
+      this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
       const [p, q] = [...this.pointers.values()];
       this.twist = { a0: Math.atan2(q[1] - p[1], q[0] - p[0]), rot0: this.items[this.sel].rot };
-      this.drag = null;
     }
   }
 
   _move(e) {
     if (!this.pointers.has(e.pointerId)) return;
-    const [x, y] = this._toPlate(e);
-    this.pointers.set(e.pointerId, [x, y]);
+    this.pointers.set(e.pointerId, [e.clientX, e.clientY]);
     const it = this.items[this.sel];
     if (!it) return;
     if (this.twist && this.pointers.size === 2) {
       const [p, q] = [...this.pointers.values()];
       const a = Math.atan2(q[1] - p[1], q[0] - p[0]);
-      let rot = this.twist.rot0 + ((a - this.twist.a0) * 180) / Math.PI;
+      let rot = this.twist.rot0 - ((a - this.twist.a0) * 180) / Math.PI; // screen y runs down
       rot = Math.round(rot / 5) * 5; // 5° steps
       it.rot = ((rot % 360) + 360) % 360;
-    } else if (this.drag) {
-      it.x = x + this.drag.dx;
-      it.y = y + this.drag.dy;
+    } else if (this.drag && this.pointers.size === 1) {
+      const p = this._planeHit(this._ray(e), this.drag.z);
+      if (!p) return;
+      it.x = p.x + this.drag.dx;
+      it.y = p.y + this.drag.dy;
     } else return;
+    this._place(it);
     this.draw();
   }
 
   _up(e) {
+    this.fingers?.delete(e.pointerId);
+    // a tap on empty space (no orbit) clears the selection
+    if (this.tapStart && !this.tapStart.hit && Math.hypot(e.clientX - this.tapStart.x, e.clientY - this.tapStart.y) < 6) {
+      this.sel = -1;
+      this._paintSelection();
+      this.onChange();
+    }
+    this.tapStart = null;
     if (!this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
-    // lifting one finger of a twist: carry on dragging with the other
-    if (this.pointers.size === 1 && this.twist && this.sel >= 0) {
+    if (this.pointers.size === 1 && this.twist) {
+      // lifting one finger of a twist: carry on dragging with the other
       const [[x, y]] = [...this.pointers.values()];
       const it = this.items[this.sel];
+      const p = this._planeHit(this._ray({ clientX: x, clientY: y }), this.drag.z);
+      if (p) this.drag = { z: this.drag.z, dx: it.x - p.x, dy: it.y - p.y };
       this.twist = null;
-      this.drag = { dx: it.x - x, dy: it.y - y };
       this.onChange();
       return;
     }
     if (!this.pointers.size) {
-      if (this.drag || this.twist) this.onChange();
+      this.controls.enabled = true;
+      if (this.drag) this.onChange();
       this.drag = null;
       this.twist = null;
     }
   }
 
-  draw() {
-    const cv = this.cv;
-    const W = cv.clientWidth;
-    if (!W) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(W * dpr); }
-    const g = cv.getContext('2d');
-    const s = (W / this.size) * dpr;
-    const css = getComputedStyle(cv);
-    const ink = css.getPropertyValue('--ink').trim() || '#1b242d';
-    const accent = css.getPropertyValue('--accent').trim() || '#2b59c3';
-    const warn = css.getPropertyValue('--cut').trim() || '#c8553d';
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.clearRect(0, 0, cv.width, cv.height);
-    // plate + grid
-    g.fillStyle = css.getPropertyValue('--plate').trim() || '#3a3f45';
-    g.fillRect(0, 0, cv.width, cv.height);
-    g.strokeStyle = 'rgba(255,255,255,0.08)';
-    g.lineWidth = 1;
-    for (let mm = 10; mm < this.size; mm += 10) {
-      g.globalAlpha = mm % 50 ? 1 : 2.2;
-      g.beginPath(); g.moveTo(mm * s, 0); g.lineTo(mm * s, cv.height); g.moveTo(0, cv.height - mm * s); g.lineTo(cv.width, cv.height - mm * s); g.stroke();
-    }
-    g.globalAlpha = 1;
-    // the corner the printer keeps clear (purge chute / cutter)
-    if (this.exclude) {
-      g.fillStyle = 'rgba(255,255,255,0.10)';
-      g.beginPath();
-      this.exclude.forEach(([x, y], i) => (i ? g.lineTo(x * s, cv.height - y * s) : g.moveTo(x * s, cv.height - y * s)));
-      g.closePath(); g.fill();
-    }
+  _layFlat(it, hit) {
+    // the tapped face's normal, in the part's frame before its turn on the plate
+    const n = hit.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)).normalize();
+    n.applyAxisAngle(new THREE.Vector3(0, 0, 1), (-it.rot * Math.PI) / 180);
+    const q = new THREE.Quaternion().setFromUnitVectors(n, DOWN);
+    it.tilt.premultiply(new THREE.Matrix4().makeRotationFromQuaternion(q));
+    this._shape(it);
+    this.layMode = false;
+    this._paintSelection();
+    this.draw();
+    this.onChange();
+  }
+
+  // selected part: blue footprint on the plate; parts off the plate: red tint + red footprint
+  _paintSelection() {
     const bad = new Set(this.problems().map((p) => p.it));
+    if (!this.marks) { this.marks = new THREE.Group(); this.scene.add(this.marks); }
+    for (const m of this.marks.children) m.geometry.dispose();
+    this.marks.clear();
     this.items.forEach((it, i) => {
-      g.save();
-      g.translate(it.x * s, cv.height - it.y * s);
-      g.rotate((-it.rot * Math.PI) / 180);
-      const k = s / it.picScale;
-      g.drawImage(it.pic, (-it.w / 2) * s - k, (-it.h / 2) * s - k, it.pic.width * k, it.pic.height * k);
-      g.restore();
-      const p = this._pts(it, it.x, it.y);
-      if (i !== this.sel && !bad.has(it)) {
-        // faint outline so dark parts still read on the dark plate
-        g.strokeStyle = 'rgba(255,255,255,0.35)';
-        g.lineWidth = dpr;
-        g.beginPath();
-        p.forEach(([x, y], j) => (j ? g.lineTo(x * s, cv.height - y * s) : g.moveTo(x * s, cv.height - y * s)));
-        g.closePath(); g.stroke();
-      } else {
-        g.strokeStyle = bad.has(it) ? warn : accent;
-        g.lineWidth = 2 * dpr;
-        g.setLineDash(i === this.sel ? [] : [5 * dpr, 4 * dpr]);
-        g.beginPath();
-        p.forEach(([x, y], j) => (j ? g.lineTo(x * s, cv.height - y * s) : g.moveTo(x * s, cv.height - y * s)));
-        g.closePath(); g.stroke();
-        g.setLineDash([]);
+      const isBad = bad.has(it);
+      for (const b of it.bodies) { b.mat.emissive.setHex(isBad ? 0xc8553d : 0x000000); b.mat.emissiveIntensity = isBad ? 0.45 : 0; }
+      if (i !== this.sel && !isBad) return;
+      const pts = this._pts(it, it.x, it.y).map(([x, y]) => new THREE.Vector3(x, y, 0.15));
+      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
+        i === this.sel ? (this.selMat ||= new THREE.LineBasicMaterial({ color: 0x5b8cff })) : (this.badMat ||= new THREE.LineBasicMaterial({ color: 0xe0634a })));
+      this.marks.add(line);
+      if (i === this.sel) {
+        // a soft fill under the selected part
+        const shape = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, p.y)));
+        const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape),
+          (this.selFill ||= new THREE.MeshBasicMaterial({ color: 0x5b8cff, transparent: true, opacity: 0.28, depthWrite: false })));
+        fill.position.z = 0.12;
+        this.marks.add(fill);
       }
     });
-    g.strokeStyle = ink; g.globalAlpha = 0.3; g.lineWidth = dpr;
-    g.strokeRect(0.5, 0.5, cv.width - 1, cv.height - 1);
-    g.globalAlpha = 1;
+  }
+
+  draw() {
+    const cv = this.cv;
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (!w || !h) return;
+    if (cv.width !== Math.round(w * this.renderer.getPixelRatio()) || cv.height !== Math.round(h * this.renderer.getPixelRatio())) {
+      this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      if (this.viewName) return this.view(this.viewName); // re-frame for the new shape (draws again)
+    }
+    this._paintSelection(); // selection glow + live red "off the plate" warning
+    this.renderer.render(this.scene, this.camera);
   }
 }

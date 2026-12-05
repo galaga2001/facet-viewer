@@ -712,16 +712,28 @@ function syncPlateUI() {
   $('plateMode').hidden = !many;
   for (const x of document.querySelectorAll('[data-ptog]')) x.setAttribute('aria-pressed', String((x.dataset.ptog === '1') === pr.together));
   const it = plateEd.selected();
-  $('plateRot').disabled = !it;
+  for (const id of ['plateRot', 'plateLay', 'plateUpright']) $(id).disabled = !it;
+  $('plateLay').setAttribute('aria-pressed', String(plateEd.layMode));
+  const tilted = it && !it.tilt.equals(new THREE.Matrix4());
+  $('plateUpright').hidden = !tilted;
   const bad = plateEd.problems();
-  $('plateNote').textContent = bad.length
-    ? `${bad.length === 1 ? bad[0].it.name : `${bad.length} parts`} ${bad.length === 1 ? 'is' : 'are'} ${bad[0].why}. Drag ${bad.length === 1 ? 'it' : 'them'} onto the plate${plateEd.items.length > 1 ? ' or tap Arrange' : ''}.`
-    : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}` : (plateEd.items.length > 1 ? 'Tap a part to pick it, then drag it.' : '');
+  $('plateNote').textContent = plateEd.layMode
+    ? 'Tap the face that should sit on the plate.'
+    : bad.length
+      ? `${bad.length === 1 ? bad[0].it.name : `${bad.length} parts`} ${bad.length === 1 ? 'is' : 'are'} ${bad[0].why}. Drag ${bad.length === 1 ? 'it' : 'them'} onto the plate${plateEd.items.length > 1 ? ' or tap Arrange' : ''}.`
+      : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}${tilted ? ' · laid flat' : ''}`
+        : 'Drag a part to move it. Drag empty space to look around, pinch to zoom.';
   if (document.documentElement.dataset.printing && layout !== 'phone') sizePlate();
 }
 for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; $('prResult').hidden = true; buildPlate(); };
 $('plateRot').onclick = () => plateEd.rotateSelected(90);
 $('plateArrange').onclick = () => plateEd.arrange();
+$('plateLay').onclick = () => plateEd.setLayMode(!plateEd.layMode);
+$('plateUpright').onclick = () => plateEd.resetTilt();
+for (const x of document.querySelectorAll('[data-pview]')) x.onclick = () => {
+  plateEd.view(x.dataset.pview);
+  for (const y of document.querySelectorAll('[data-pview]')) y.setAttribute('aria-pressed', String(y === x));
+};
 // open Duo (split / stack): the plate takes the whole other screen; closed: it sits in the sheet
 function placePlate() {
   const open = !$('printSheet').hidden;
@@ -742,9 +754,12 @@ function sizePlate() {
   let rest = 0;
   for (const c of $('plateBlock').children) if (c !== $('plateCv') && c.offsetHeight) rest += c.offsetHeight + 12;
   const h = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - rest;
-  document.documentElement.style.setProperty('--plate-size', `${Math.max(180, Math.floor(Math.min(w, h)))}px`);
+  // the 3D view can use the whole screen, not just a square
+  document.documentElement.style.setProperty('--plate-w', `${Math.max(180, Math.floor(w))}px`);
+  document.documentElement.style.setProperty('--plate-h', `${Math.max(180, Math.floor(h))}px`);
 }
 window.facetPlacePlate = placePlate;
+window.facetPlate = plateEd; // for console debugging, like window.facetViewer
 
 async function openPrint() {
   if (!model) return;
