@@ -163,6 +163,17 @@
   /* export */
   .exp-body { display: flex; flex-direction: column; gap: 12px; padding: 4px max(16px, env(safe-area-inset-right, 0px)) 16px max(16px, env(safe-area-inset-left, 0px)); overflow: auto; }
   .exp-go { align-self: flex-start; }
+  /* print */
+  #pairBox .search { margin: 0; }
+  .tp-foot code { font: 500 12px/1.4 var(--font-mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 5px; border-radius: 5px; }
+  .pr-row { display: flex; align-items: center; gap: 10px; }
+  .pr-row select {
+    flex: 1; min-width: 0; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+    padding: 0 10px; font: inherit; font-size: 16px;
+  }
+  .pr-result { display: flex; align-items: center; gap: 14px; }
+  .pr-result img { width: 96px; height: 96px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); object-fit: contain; }
+  .pr-big { font: 600 22px/1.2 var(--font-mono); }
 
   /* bill of materials */
   .bom-scroll { overflow: auto; overscroll-behavior: contain; min-height: 0; flex: 1; padding: 0 max(8px, env(safe-area-inset-right, 0px)) 12px max(8px, env(safe-area-inset-left, 0px)); }
@@ -572,6 +583,7 @@
       <button class="act" id="moveBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg><span>Move</span></button>
       <button class="act" id="openPartBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/><path d="M14 4h6v6M20 4l-9 9"/></svg><span>Open part</span></button>
       <button class="act" id="exportBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span>Export</span></button>
+      <button class="act" id="printBtn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v4H5zM7 8v4h10V8M4 12h16v8H4z"/><path d="M8 16h8"/></svg><span>Print</span></button>
     </div>
     <details class="more" id="infoMore">
       <summary><span id="infoSummary">Properties</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></summary>
@@ -641,6 +653,44 @@
       </div>
       <p class="tp-foot" id="exportNote"></p>
       <button class="btn primary exp-go" id="exportGo" type="button">Export</button>
+    </div>
+  </section>
+
+  <section class="sheet" id="printSheet" hidden aria-label="Print">
+    <div class="sheet-head">
+      <div><h2>Print</h2><div class="sheet-sub" id="printSub"></div></div>
+      <button class="icon-btn" type="button" data-close aria-label="Close print"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="exp-body" id="pairBox" hidden>
+      <p class="tp-foot">Facet slices on your home PC with Bambu Studio and your own settings. To connect this phone, run <code>python bridge_server.py pair</code> on the PC and scan the code it shows. Using Facet from the Home Screen? Paste the link here instead:</p>
+      <input class="search" id="pairLink" type="url" placeholder="https://…#pair=…" autocomplete="off">
+      <button class="btn primary exp-go" id="pairGo" type="button">Connect</button>
+    </div>
+    <div class="exp-body" id="printBox" hidden>
+      <div class="tp-row">
+        <span class="tp-label">What</span>
+        <div class="seg" role="group" aria-label="What to print">
+          <button type="button" class="seg-btn" data-pscope="part" aria-pressed="true">This part</button>
+          <button type="button" class="seg-btn" data-pscope="model" aria-pressed="false">Whole model</button>
+        </div>
+      </div>
+      <label class="pr-row"><span class="tp-label">Quality</span><select id="prProcess"></select></label>
+      <label class="pr-row"><span class="tp-label">Filament</span><select id="prFilament"></select></label>
+      <label class="pr-row"><span class="tp-label">Plate</span><select id="prBed"></select></label>
+      <div class="tp-row">
+        <span class="tp-label">Supports</span>
+        <div class="seg" role="group" aria-label="Supports">
+          <button type="button" class="seg-btn" data-psup="0" aria-pressed="true">Off</button>
+          <button type="button" class="seg-btn" data-psup="1" aria-pressed="false">On</button>
+        </div>
+      </div>
+      <div class="pr-result" id="prResult" hidden>
+        <img id="prPic" alt="Sliced plate">
+        <div><div class="pr-big" id="prTime"></div><div class="tp-foot" id="prUse"></div></div>
+      </div>
+      <p class="tp-foot" id="prNote"></p>
+      <button class="btn primary exp-go" id="prSlice" type="button">Slice on my PC</button>
+      <button class="btn exp-go" id="prUnpair" type="button">Disconnect this phone</button>
     </div>
   </section>
 

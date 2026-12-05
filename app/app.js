@@ -640,8 +640,8 @@ for (const b of document.querySelectorAll('[data-fmt]')) b.onclick = () => {
 for (const b of document.querySelectorAll('[data-axes]')) b.onclick = () => { exp.axes = b.dataset.axes; pendingFile = null; syncExportUI(); };
 $('exportModelBtn').onclick = () => openExport('model');
 
-function exportBodies() {
-  if (exp.scope === 'part') {
+function exportBodies(scope = exp.scope) {
+  if (scope === 'part' && selected) {
     const it = byId.get(selected);
     // the part on its own, in its own coordinates
     return { name: it.partName, bodies: [{ name: it.partName, color: it.color, mesh: it.mesh, matrix: new THREE.Matrix4() }] };
@@ -651,6 +651,131 @@ function exportBodies() {
     .map((x) => ({ name: x.label, color: x.color, mesh: x.mesh, matrix: viewer.worldMatrix(x.id) }));
   return { name: model.title, bodies };
 }
+// ---------- print (slices on the paired home PC: bridge/bridge_server.py) ----------
+const BRIDGE_KEY = 'facet.bridge';
+const pr = { scope: 'part', sup: '0', presets: null, status: null };
+const bridge = () => { try { return JSON.parse(localStorage.getItem(BRIDGE_KEY)); } catch (e) { return null; } };
+async function bridgeCall(path, { method = 'GET', body, type } = {}) {
+  const b = bridge();
+  if (!b) throw new Error('not paired');
+  const headers = { Authorization: `Bearer ${b.token}` };
+  if (type) headers['Content-Type'] = type;
+  let res;
+  try {
+    res = await fetch(b.url + path, { method, body, headers, cache: 'no-store' });
+  } catch (e) {
+    throw new Error(`Can't reach ${b.pc}. Is the PC on, and is Tailscale on on this phone?`);
+  }
+  if (res.status === 401) { localStorage.removeItem(BRIDGE_KEY); throw new Error(`${b.pc} no longer knows this phone. Pair it again.`); }
+  const ct = res.headers.get('Content-Type') || '';
+  const data = ct.includes('json') ? await res.json() : await res.blob();
+  if (!res.ok) throw new Error(data.error || `The PC said ${res.status}.`);
+  return data;
+}
+async function pairWith(link) {
+  const m = /#pair=([\w-]+)/.exec(link || '');
+  if (!m) { toast('That is not a Facet pairing link.'); return false; }
+  let info;
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    info = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4)));
+  } catch (e) { toast('That pairing link is damaged. Copy it again.'); return false; }
+  const device = /iPhone|iPad|Android/.exec(navigator.userAgent)?.[0] || 'Browser';
+  busy(`Connecting to ${info.n}…`);
+  try {
+    const res = await fetch(`${info.u}/api/pair`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: info.c, device }) });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'pairing refused');
+    localStorage.setItem(BRIDGE_KEY, JSON.stringify({ url: info.u, token: data.token, pc: data.pc || info.n }));
+    toast(`Connected to ${data.pc || info.n}.`);
+    return true;
+  } catch (e) {
+    toast(e instanceof TypeError ? `Can't reach ${info.n}. Turn on Tailscale on this phone and try again.` : e.message, 7000);
+    return false;
+  } finally { busy(null); }
+}
+async function openPrint() {
+  if (!model) return;
+  setTool(null);
+  pr.scope = selected ? 'part' : 'model';
+  $('prResult').hidden = true;
+  openSheet('printSheet');
+  await syncPrint();
+}
+async function syncPrint() {
+  const b = bridge();
+  $('pairBox').hidden = !!b;
+  $('printBox').hidden = !b;
+  for (const x of document.querySelectorAll('[data-pscope]')) x.setAttribute('aria-pressed', String(x.dataset.pscope === pr.scope));
+  document.querySelector('[data-pscope="part"]').disabled = !selected;
+  for (const x of document.querySelectorAll('[data-psup]')) x.setAttribute('aria-pressed', String(x.dataset.psup === pr.sup));
+  if (!b) { $('printSub').textContent = 'Not connected to a PC'; return; }
+  $('printSub').textContent = `${b.pc} · checking…`;
+  $('prNote').textContent = '';
+  $('prSlice').disabled = !pr.presets;
+  try {
+    pr.status = await bridgeCall('/api/status');
+    const p = pr.status.printers[0];
+    $('printSub').textContent = `${pr.status.pc} · ${p ? `${p.name} (${p.model})` : 'no printer seen yet'}`;
+    if (!pr.status.studio) $('prNote').textContent = 'Bambu Studio is not installed on the PC.';
+    if (!pr.presets) {
+      pr.presets = await bridgeCall('/api/presets');
+      const opts = (list, def) => list.map((x) => `<option${x.name === def ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+      const mineFirst = (l) => [...l.filter((x) => x.mine), ...l.filter((x) => !x.mine)];
+      $('prProcess').innerHTML = opts(mineFirst(pr.presets.processes), pr.presets.defaults.process);
+      $('prFilament').innerHTML = opts(mineFirst(pr.presets.filaments), pr.presets.defaults.filaments[0]);
+      $('prBed').innerHTML = pr.presets.beds.map((x) => `<option${x === pr.presets.defaults.bed ? ' selected' : ''}>${esc(x)}</option>`).join('');
+    }
+    $('prSlice').disabled = false;
+  } catch (e) {
+    $('printSub').textContent = b.pc;
+    $('prNote').textContent = e.message;
+    if (!bridge()) syncPrint();
+  }
+}
+for (const x of document.querySelectorAll('[data-pscope]')) x.onclick = () => { pr.scope = x.dataset.pscope; $('prResult').hidden = true; syncPrint(); };
+for (const x of document.querySelectorAll('[data-psup]')) x.onclick = () => { pr.sup = x.dataset.psup; $('prResult').hidden = true; syncPrint(); };
+for (const id of ['prProcess', 'prFilament', 'prBed']) $(id).onchange = () => { $('prResult').hidden = true; };
+$('printBtn').onclick = openPrint;
+$('pairGo').onclick = async () => { if (await pairWith($('pairLink').value.trim())) { $('pairLink').value = ''; pr.presets = null; syncPrint(); } };
+$('prUnpair').onclick = async () => {
+  try { await bridgeCall('/api/device', { method: 'DELETE' }); } catch (e) { /* forget it here anyway */ }
+  localStorage.removeItem(BRIDGE_KEY);
+  pr.presets = null;
+  syncPrint();
+};
+$('prSlice').onclick = async () => {
+  const { name, bodies } = exportBodies(pr.scope);
+  if (!bodies.length) { toast('Nothing to print: every part is hidden.'); return; }
+  const q = new URLSearchParams({ name: `${name}.3mf`, process: $('prProcess').value, filament: $('prFilament').value, bed: $('prBed').value });
+  q.append('set', `enable_support=${pr.sup}`);
+  $('prSlice').disabled = true;
+  $('prNote').textContent = 'Slicing on your PC…';
+  $('prResult').hidden = true;
+  try {
+    const blob = to3MF(bodies, { zUp: true, plate: true });
+    const job = await bridgeCall(`/api/slice?${q}`, { method: 'POST', body: blob, type: 'application/octet-stream' });
+    const plate = job.plates[0];
+    const h = Math.floor(plate.seconds / 3600), m = Math.round((plate.seconds % 3600) / 60);
+    $('prTime').textContent = h ? `${h} h ${m} min` : `${m} min`;
+    $('prUse').textContent = `${plate.grams} g ${plate.filaments.map((f) => f.type).join(' + ')} · ${job.process}`;
+    const pic = await bridgeCall(`/api/jobs/${job.job}/plate_${plate.index}.png`);
+    $('prPic').src = URL.createObjectURL(pic);
+    $('prResult').hidden = false;
+    $('prNote').textContent = job.plates.length > 1 ? `${job.plates.length} plates.` : 'Sending it to the printer comes next.';
+  } catch (e) {
+    $('prNote').textContent = e.message;
+  } finally {
+    $('prSlice').disabled = false;
+  }
+};
+// a pairing link opened from the PC's QR code
+if (/#pair=/.test(location.hash)) {
+  const link = location.href;
+  history.replaceState(null, '', location.pathname + location.search);
+  pairWith(link).then((ok) => { if (ok) toast('Connected. Open a part and tap Print to slice it on your PC.', 6000); });
+}
+
 $('exportGo').onclick = async () => {
   if (!model) return;
   if (!pendingFile) {
