@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v21'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v22'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types
@@ -268,10 +268,31 @@ function renderInfo() {
   $('ghostBtn').setAttribute('aria-pressed', String(!!v?.ghost));
   $('ghostBtn').querySelector('span').textContent = v?.ghost ? 'Solid' : 'See-through';
   $('hideBtn').querySelector('span').textContent = v?.hidden ? 'Show' : 'Hide';
+  card.style.setProperty('--part-color', it.color || '#aab5c0');
   card.hidden = false;
   updateViewShift();
 }
 $('infoMore').addEventListener('toggle', updateViewShift);
+// While a finger is on the model (orbit, pinch, drag), the floating card and the plate's buttons fade
+// back so the model is in full view; they return when the finger lifts. A quick tap doesn't flicker them.
+function fadeWhileTouching(surface, target, cls, only = null) {
+  let timer = 0;
+  const down = new Set();
+  // capture phase: the plate stops a grabbed part's touch before it reaches the canvas
+  surface.addEventListener('pointerdown', (e) => {
+    if (only && e.target !== only) return;
+    down.add(e.pointerId);
+    clearTimeout(timer);
+    timer = setTimeout(() => { if (down.size) target().classList.add(cls); }, 140);
+  }, true);
+  const up = (e) => {
+    down.delete(e.pointerId);
+    if (!down.size) { clearTimeout(timer); target().classList.remove(cls); }
+  };
+  for (const t of ['pointerup', 'pointercancel']) window.addEventListener(t, up, true);
+}
+fadeWhileTouching($('stage'), () => $('infoCard'), 'dim');
+fadeWhileTouching($('plateBlock'), () => $('plateBlock'), 'busy', $('plateCv'));
 
 // phone layout: slide the picture up so the model stays centred above the card and tool panel
 function updateViewShift() {
@@ -919,8 +940,12 @@ $('prSend').onclick = async () => {
     const r = await bridgeCall(`/api/jobs/${pr.job.id}/send`, { method: 'POST' });
     pr.job.file = r.file;
     $('prSend').hidden = true;
-    $('prStart').hidden = false;
-    $('prNote').textContent = `On the printer's SD card as ${r.file}. Tap Start print, or start it from Bambu Handy.`;
+    // a printer in cloud mode ignores start commands from the local network: start it in Handy
+    const lan = pr.status?.printers[0]?.connect === 'lan';
+    $('prStart').hidden = !lan;
+    $('prNote').textContent = lan
+      ? `On the printer's SD card as ${r.file}. Tap Start print, or start it from Bambu Handy.`
+      : `On the printer's SD card as ${r.file}. To print it, open Bambu Handy, tap your printer, then SD card, and pick ${r.file}. (In cloud mode the printer only takes a start from Bambu's own apps.)`;
   } catch (e) {
     $('prNote').textContent = e.message;
   } finally {
@@ -1254,6 +1279,7 @@ function layoutNow() {
   // it, so a foldable-sized window (open iPhone Duo: 951 × 669 / 669 × 951) is split in exact halves,
   // one per screen; tablets and desktops keep a narrower pane.
   const foldable = Math.max(w, h) <= 1100 && Math.min(w, h) >= 560;
+  if (foldable) root.dataset.foldable = w > h ? 'land' : 'port'; else delete root.dataset.foldable;
   if (mode === 'split') root.style.setProperty('--pane-w', segs ? `${Math.round(segs[0].width)}px` : foldable ? `${Math.floor(w / 2)}px` : `${Math.round(Math.min(380, Math.max(300, w * 0.34)))}px`);
   if (mode === 'stack') root.style.setProperty('--pane-h', segs ? `${Math.round(h - segs[1].top)}px` : foldable ? `${Math.floor(h / 2)}px` : '46%');
 

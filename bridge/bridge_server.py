@@ -219,6 +219,9 @@ def _hex(c):
 def describe_printer(p, st, presets, machine):
     """What the phone needs: state, progress, AMS slots with matching presets."""
     out = {k: p[k] for k in ('serial', 'name', 'model', 'last_seen') if k in p}
+    # 'cloud' or 'lan', as the printer announces it. In cloud mode current Bambu firmware ignores
+    # start commands sent over the local network (files can still be copied to the SD card).
+    out['connect'] = p.get('mode') or ''
     if 'error' in st:
         out['error'] = st['error']
         return out
@@ -515,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
         answer = next((r for r in reports if r.get('command') == 'project_file'), None)
         states = [r.get('gcode_state') for r in reports if r.get('gcode_state')]
         started = any(s in ('PREPARE', 'RUNNING', 'SLICING') for s in states) or (answer or {}).get('result', '').lower() == 'success'
-        log(f'start {remote} for "{dev["name"]}": answer={answer and {k: answer.get(k) for k in ("result", "reason")}} states={states[-3:]}')
+        log(f'start {remote} for "{dev["name"]}": answer={json.dumps(answer)[:600] if answer else None} states={states[-3:]}')
         if started:
             info['started'] = time.time()
             (jdir / 'job.json').write_text(json.dumps(info, indent=1), encoding='utf-8')
