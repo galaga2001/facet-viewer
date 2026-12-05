@@ -29,6 +29,14 @@ The same `app/` also publishes as a claude.ai artifact (that host adds its own p
 - **Explode**: spread slider (radial from assembly center), "Put back together".
 - **BOM**: grouped by part, qty, part no., description, material; tap a row to highlight every instance; Copy CSV.
 
+## Other file types (2026-12-04) — `app/formats.js`
+- **STEP / IGES / BREP**: OpenCascade compiled to WebAssembly (`occt-import-js@0.0.23`, ~7.6 MB wasm from jsdelivr, loaded only when a CAD file is opened, run in a Web Worker). Keeps the assembly tree, names, colours and the real B-rep faces, so Measure works exactly as on SOLIDWORKS files. Units come from the file (read as metres).
+- **STL / OBJ / 3MF**: meshes have no faces, so `meshFromSoup()` welds corners and splits the triangles into smooth regions at edges sharper than 22°. Each flat face, hole wall or fillet becomes one region: Measure finds holes (Ø3.0 / Ø5.0 mm checked on an STL), normals are smoothed inside a region only.
+- STL and 3MF are treated as Z-up (printing) and turned to the viewer's Y-up; OBJ stays Y-up. STL/OBJ have no units → read as mm (the app says so).
+- 3MF: own reader (core + production extension: components in `3D/Objects/*.model`, transforms, `basematerials` colours, Bambu/Prusa object names from `Metadata/model_settings.config`). three.js's 3MFLoader fails on Bambu Studio files.
+- **Fusion 360 `.f3d`**: not readable yet; the app tells users to export STEP from Fusion. Needs a sample .f3d to research (stores Autodesk ShapeManager B-rep; no known display mesh).
+- Several files at once are laid out in a row; SOLIDWORKS files opened with other types: only the SOLIDWORKS ones are shown.
+
 ## iPhone Duo layouts (2026-12-04)
 Duo screens: closed 466×678 pt (DPR 3); open 951×669 landscape with the fold running top to bottom, or 669×951 upright with the fold as a horizontal band.
 `app.js applyLayout()` picks one of three layouts (`<html data-layout>`):

@@ -1,7 +1,7 @@
 <title>Facet CAD Viewer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#e9edf1">
-<meta name="description" content="Open SOLIDWORKS parts and assemblies on your phone.">
+<meta name="description" content="Open SOLIDWORKS, STEP, IGES, STL, OBJ and 3MF files on your phone.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="icons/icon-192.png">
@@ -425,7 +425,7 @@
       <button class="btn primary" id="openBtn" type="button">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5z"/></svg>Open
       </button>
-      <input id="fileInput" class="vh" type="file" multiple accept=".sldprt,.sldasm,.zip,application/zip,application/octet-stream" tabindex="-1" aria-hidden="true">
+      <input id="fileInput" class="vh" type="file" multiple accept=".sldprt,.sldasm,.step,.stp,.iges,.igs,.brep,.stl,.obj,.3mf,.f3d,.zip,model/stl,model/obj,model/3mf,model/step,application/zip,application/octet-stream" tabindex="-1" aria-hidden="true">
     </div>
   </header>
 
@@ -473,7 +473,7 @@
       <div class="tp-row">
         <span class="tp-label">Colors</span>
         <div class="seg" role="group" aria-label="Colors">
-          <button type="button" class="seg-btn" id="colSw" aria-pressed="true">SOLIDWORKS</button>
+          <button type="button" class="seg-btn" id="colSw" aria-pressed="true">From file</button>
           <button type="button" class="seg-btn" id="colPart" aria-pressed="false">One per part</button>
         </div>
       </div>
@@ -640,13 +640,13 @@
       <div><h2>Recent</h2><div class="sheet-sub">Kept on this device only</div></div>
       <button class="icon-btn" type="button" data-close aria-label="Close recent files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     </div>
-    <p class="lib-note" id="libEmpty">Files you open appear here. To open an assembly, pick the .SLDASM on its own, add its .SLDPRT files for part properties, or pick a Pack and Go .zip.</p>
+    <p class="lib-note" id="libEmpty">Files you open appear here. To open an assembly, pick the .SLDASM on its own, add its .SLDPRT files for part properties, or pick a Pack and Go .zip. STEP, IGES, STL, OBJ and 3MF files open too.</p>
     <ul class="lib list" id="libList"></ul>
   </section>
 
   <div class="toast" id="toast" role="status" hidden></div>
   <div class="busy" id="busy" hidden><div class="spinner"></div><p id="busyText"></p></div>
-  <div class="drop" id="drop" hidden>Drop SOLIDWORKS files to open</div>
+  <div class="drop" id="drop" hidden>Drop CAD or 3D files to open</div>
 </div>
 
 <script type="module" src="app.js"></script>

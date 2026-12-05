@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v8';
+const VERSION = 'facet-v9';
 const SHELL = [
   './',
   'index.html',
@@ -7,6 +7,7 @@ const SHELL = [
   'viewer.js',
   'swfile.js',
   'export.js',
+  'formats.js',
   'manifest.webmanifest',
   'apple-touch-icon.png',
   'icons/icon-192.png',

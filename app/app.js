@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Viewer } from './viewer.js';
 import { buildModel, isSolidWorksName, baseName } from './swfile.js';
 import { toSTL, to3MF, toSTEP } from './export.js';
+import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -69,9 +70,9 @@ async function entriesFromFiles(fileList) {
   for (const f of fileList) {
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (/\.zip$/i.test(f.name)) {
-      const z = unzipSync(bytes, { filter: (fi) => isSolidWorksName(fi.name) && !fi.name.startsWith('__MACOSX') });
+      const z = unzipSync(bytes, { filter: (fi) => (isSolidWorksName(fi.name) || isOtherName(fi.name)) && !fi.name.startsWith('__MACOSX') });
       for (const [n, b] of Object.entries(z)) out.push({ name: baseName(n), bytes: b });
-      if (!Object.keys(z).length) toast(`${f.name} has no SOLIDWORKS files inside.`);
+      if (!Object.keys(z).length) toast(`${f.name} has no parts, assemblies or 3D files inside.`);
     } else out.push({ name: f.name, bytes });
   }
   return out;
@@ -81,7 +82,15 @@ async function open(entries, { save = true, sample = false } = {}) {
   busy('Reading files');
   let m;
   try {
-    m = await buildModel(entries, (t) => busy(t));
+    // SOLIDWORKS files are read natively; STL/OBJ/3MF/STEP/IGES go through formats.js
+    const sw = entries.filter((e) => isSolidWorksName(e.name) || /\.sld(prt|asm)$/i.test(e.name));
+    const other = entries.filter((e) => !sw.includes(e));
+    if (sw.length) {
+      m = await buildModel(sw, (t) => busy(t));
+      if (other.length) m.notes.push(`Open ${other.length === 1 ? other[0].name : 'the other files'} on ${other.length === 1 ? 'its' : 'their'} own to view ${other.length === 1 ? 'it' : 'them'}.`);
+    } else {
+      m = await buildOtherModel(other, (t) => busy(t));
+    }
   } catch (err) {
     console.error(err);
     busy(null);
@@ -151,7 +160,7 @@ $('backBtn').onclick = () => { if (model?.parent) show(model.parent, { sample: m
 function renderHeader() {
   $('backBtn').hidden = !model.parent;
   if (model.parent) $('backLabel').textContent = model.parent.title;
-  $('docKind').textContent = model.parent ? 'Part from assembly' : model.sample ? 'Sample assembly' : model.kind === 'assembly' ? 'Assembly' : model.kind === 'parts' ? 'Parts' : 'Part';
+  $('docKind').textContent = model.parent ? 'Part from assembly' : model.sample ? 'Sample assembly' : model.kindLabel ? model.kindLabel : model.kind === 'assembly' ? 'Assembly' : model.kind === 'parts' ? 'Parts' : 'Part';
   $('docTitle').textContent = model.title;
   const s = model.stats;
   $('docMeta').textContent = model.kind === 'assembly'
@@ -932,7 +941,7 @@ async function loadSample() {
   } catch (err) {
     busy(null);
     console.error(err);
-    toast('Open a .SLDPRT or .SLDASM file to get started.');
+    toast('Open a part, assembly or 3D file to get started.');
   }
 }
 
