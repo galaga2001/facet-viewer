@@ -470,6 +470,7 @@ function closeSheets() {
   $('scrim').hidden = true;
   for (const b of document.querySelectorAll('[data-sheet]')) b.setAttribute('aria-expanded', 'false');
   markTreeSelection(false);
+  window.facetPlacePlate?.();
 }
 $('scrim').onclick = closeSheets;
 for (const b of document.querySelectorAll('[data-close]')) b.onclick = closeSheets;
@@ -716,10 +717,34 @@ function syncPlateUI() {
   $('plateNote').textContent = bad.length
     ? `${bad.length === 1 ? bad[0].it.name : `${bad.length} parts`} ${bad.length === 1 ? 'is' : 'are'} ${bad[0].why}. Drag ${bad.length === 1 ? 'it' : 'them'} onto the plate${plateEd.items.length > 1 ? ' or tap Arrange' : ''}.`
     : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}` : (plateEd.items.length > 1 ? 'Tap a part to pick it, then drag it.' : '');
+  if (document.documentElement.dataset.printing && layout !== 'phone') sizePlate();
 }
 for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; $('prResult').hidden = true; buildPlate(); };
 $('plateRot').onclick = () => plateEd.rotateSelected(90);
 $('plateArrange').onclick = () => plateEd.arrange();
+// open Duo (split / stack): the plate takes the whole other screen; closed: it sits in the sheet
+function placePlate() {
+  const open = !$('printSheet').hidden;
+  const root = document.documentElement;
+  if (open) root.dataset.printing = '1'; else delete root.dataset.printing;
+  if (bridge()) root.dataset.paired = '1'; else delete root.dataset.paired;
+  const docked = open && layout !== 'phone' && !!bridge();
+  const block = $('plateBlock');
+  if (docked && block.parentElement !== $('plateStage')) $('plateStage').append(block);
+  if (!docked && block.parentElement !== $('printBox')) $('plateHome').after(block);
+  if (docked) sizePlate();
+  plateEd.draw();
+}
+function sizePlate() {
+  const st = $('plateStage');
+  const cs = getComputedStyle(st);
+  const w = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  let rest = 0;
+  for (const c of $('plateBlock').children) if (c !== $('plateCv') && c.offsetHeight) rest += c.offsetHeight + 12;
+  const h = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - rest;
+  document.documentElement.style.setProperty('--plate-size', `${Math.max(180, Math.floor(Math.min(w, h)))}px`);
+}
+window.facetPlacePlate = placePlate;
 
 async function openPrint() {
   if (!model) return;
@@ -727,6 +752,7 @@ async function openPrint() {
   pr.scope = selected ? 'part' : 'model';
   $('prResult').hidden = true;
   openSheet('printSheet');
+  placePlate();
   if (bridge()) buildPlate(false);
   await syncPrint();
 }
@@ -757,6 +783,7 @@ async function syncPrint() {
   const b = bridge();
   $('pairBox').hidden = !!b;
   $('printBox').hidden = !b;
+  placePlate();
   for (const x of document.querySelectorAll('[data-pscope]')) x.setAttribute('aria-pressed', String(x.dataset.pscope === pr.scope));
   document.querySelector('[data-pscope="part"]').disabled = !selected;
   for (const x of document.querySelectorAll('[data-psup]')) x.setAttribute('aria-pressed', String(x.dataset.psup === pr.sup));
@@ -1152,6 +1179,7 @@ function applyLayout() {
   updateToolHeight();
   updateViewShift();
   syncTriad();
+  window.facetPlacePlate?.();
   // opening or closing the phone swaps screens: re-frame the model for the new view
   const flipped = lastSize && (w > h) !== (lastSize.w > lastSize.h);
   const ratio = lastSize ? (w * h) / (lastSize.w * lastSize.h) : 1;

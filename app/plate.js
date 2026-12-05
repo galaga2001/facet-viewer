@@ -107,7 +107,14 @@ export class PlateEditor {
     canvas.style.touchAction = 'none';
     canvas.addEventListener('pointerdown', (e) => this._down(e));
     canvas.addEventListener('pointermove', (e) => this._move(e));
-    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) canvas.addEventListener(t, (e) => this._up(e));
+    for (const t of ['pointerup', 'pointercancel']) canvas.addEventListener(t, (e) => this._up(e));
+    // iOS Safari: inside a scrolling sheet it starts scrolling (and cancels the pointer) unless the
+    // touch itself is refused; touch-action alone is not enough there
+    const stop = (e) => { if (e.cancelable) e.preventDefault(); };
+    canvas.addEventListener('touchstart', stop, { passive: false });
+    canvas.addEventListener('touchmove', stop, { passive: false });
+    canvas.addEventListener('gesturestart', stop);
+    canvas.addEventListener('contextmenu', stop);
     new ResizeObserver(() => this.draw()).observe(canvas);
   }
 
@@ -225,6 +232,16 @@ export class PlateEditor {
       for (let i = this.items.length - 1; i >= 0; i--) {
         if (inPoly(x, y, this._pts(this.items[i], this.items[i].x, this.items[i].y))) { hit = i; break; }
       }
+      if (hit < 0) {
+        // a fingertip near a small part still picks it (within ~22 screen pixels)
+        const tol = 22 / this._scale();
+        let best = tol;
+        this.items.forEach((it, i) => {
+          const b = this._bounds(it, it.x, it.y);
+          const d = Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minY - y, 0, y - b.maxY));
+          if (d < best) { best = d; hit = i; }
+        });
+      }
       this.sel = hit;
       if (hit >= 0) {
         // the picked part goes on top
@@ -265,6 +282,15 @@ export class PlateEditor {
   _up(e) {
     if (!this.pointers.has(e.pointerId)) return;
     this.pointers.delete(e.pointerId);
+    // lifting one finger of a twist: carry on dragging with the other
+    if (this.pointers.size === 1 && this.twist && this.sel >= 0) {
+      const [[x, y]] = [...this.pointers.values()];
+      const it = this.items[this.sel];
+      this.twist = null;
+      this.drag = { dx: it.x - x, dy: it.y - y };
+      this.onChange();
+      return;
+    }
     if (!this.pointers.size) {
       if (this.drag || this.twist) this.onChange();
       this.drag = null;

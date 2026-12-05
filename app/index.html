@@ -168,8 +168,34 @@
   #pairBox .search { margin: 0; }
   .tp-foot code { font: 500 12px/1.4 var(--font-mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 5px; border-radius: 5px; }
   .pr-row { display: flex; align-items: center; gap: 10px; }
-  #plateCv { --plate: #3b4148; width: min(100%, 420px, 46vh); aspect-ratio: 1; border-radius: 10px; display: block; cursor: grab; }
+  #plateCv {
+    --plate: #3b4148; width: min(100%, 420px, 46vh); aspect-ratio: 1; border-radius: 10px; display: block; cursor: grab;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  }
+  #plateBlock { display: flex; flex-direction: column; gap: 12px; }
   #plateNote:empty { display: none; }
+  /* open Duo: the plate gets the whole other screen, settings dock in the pane */
+  #plateStage { display: none; }
+  :root[data-printing][data-paired]:not([data-layout="phone"]) #plateStage {
+    position: absolute; z-index: 7; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: var(--bg); padding: 12px 16px;
+  }
+  :root[data-printing][data-paired][data-layout="split"] #plateStage {
+    top: 0; bottom: 0; left: var(--pane-w); right: 0;
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) 16px;
+  }
+  :root[data-printing][data-paired][data-layout="stack"] #plateStage { top: 0; left: 0; right: 0; bottom: var(--pane-h); padding-top: max(12px, env(safe-area-inset-top, 0px)); }
+  #plateStage #plateBlock { align-items: center; }
+  #plateStage #plateCv { width: var(--plate-size, 400px); max-width: none; }
+  #plateStage .tp-row { justify-content: center; }
+  :root[data-printing]:not([data-layout="phone"]) #scrim { display: none !important; }
+  :root[data-printing][data-layout="split"] #printSheet {
+    top: 0; bottom: 0; left: 0; right: auto; width: var(--pane-w); max-height: none; border-radius: 0; z-index: 9;
+    border-right: 1px solid var(--line); box-shadow: none; padding-top: env(safe-area-inset-top, 0px);
+  }
+  :root[data-printing][data-layout="stack"] #printSheet {
+    top: auto; height: var(--pane-h); max-height: none; border-radius: 0; z-index: 9; border-top: 1px solid var(--line); box-shadow: none;
+  }
   .pr-row select {
     flex: 1; min-width: 0; height: 38px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink);
     padding: 0 10px; font: inherit; font-size: 16px;
@@ -594,6 +620,7 @@
     </details>
   </section>
 
+  <div id="plateStage"></div>
   <div class="scrim" id="scrim" hidden></div>
 
   <section class="sheet" id="partsSheet" hidden aria-label="Parts">
@@ -677,16 +704,19 @@
           <button type="button" class="seg-btn" data-pscope="model" aria-pressed="false">Whole model</button>
         </div>
       </div>
-      <canvas id="plateCv" aria-label="Build plate seen from above. Drag a part to move it, twist with two fingers to turn it."></canvas>
-      <div class="tp-row">
-        <div class="seg" role="group" aria-label="Assembly on the plate" id="plateMode">
-          <button type="button" class="seg-btn" data-ptog="1" aria-pressed="true">As assembled</button>
-          <button type="button" class="seg-btn" data-ptog="0" aria-pressed="false">Separate parts</button>
+      <div id="plateHome"></div>
+      <div id="plateBlock">
+        <canvas id="plateCv" aria-label="Build plate seen from above. Drag a part to move it, twist with two fingers to turn it."></canvas>
+        <div class="tp-row">
+          <div class="seg" role="group" aria-label="Assembly on the plate" id="plateMode">
+            <button type="button" class="seg-btn" data-ptog="1" aria-pressed="true">As assembled</button>
+            <button type="button" class="seg-btn" data-ptog="0" aria-pressed="false">Separate parts</button>
+          </div>
+          <button type="button" class="seg-btn" id="plateRot">Turn 90°</button>
+          <button type="button" class="seg-btn" id="plateArrange">Arrange</button>
         </div>
-        <button type="button" class="seg-btn" id="plateRot">Turn 90°</button>
-        <button type="button" class="seg-btn" id="plateArrange">Arrange</button>
+        <p class="tp-foot" id="plateNote"></p>
       </div>
-      <p class="tp-foot" id="plateNote"></p>
       <label class="pr-row"><span class="tp-label">Quality</span><select id="prProcess"></select></label>
       <label class="pr-row"><span class="tp-label">Filament</span><select id="prFilament"></select></label>
       <label class="pr-row"><span class="tp-label">Plate</span><select id="prBed"></select></label>
