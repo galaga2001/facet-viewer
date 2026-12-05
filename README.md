@@ -27,6 +27,7 @@ The same `app/` also publishes as a claude.ai artifact (that host adds its own p
 - **Measure**: tap a corner (snaps within 14 px), flat face or hole. Gives Ø/R for round faces, and between two picks: distance, ΔX/ΔY/ΔZ, gap between parallel faces, angle between faces, center-to-center for parallel holes, center-to-face. Uses `classifyFace()` in viewer.js (normal-covariance eigen test + circle fit through the face's vertices, which lie on the true surface).
 - **Section**: Front/Top/Right plane, depth slider, flip; cut faces filled (back faces drawn flat in `--cut`).
 - **Explode**: spread slider (radial from assembly center), "Put back together".
+- **Move** (part card > Move): drag arrows / rings. "What moves": This part, Subassembly (the part's innermost one; tapping a subassembly row in the parts list while moving picks that one, e.g. an outer one), or Whole assembly / All parts — everything moves together and keeps its relative places. Checked on VCNC-000 (9 nested subassemblies, 141 parts).
 - **BOM**: grouped by part, qty, part no., description, material; tap a row to highlight every instance; Copy CSV.
 
 ## Other file types (2026-12-04) — `app/formats.js`

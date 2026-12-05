@@ -133,6 +133,8 @@
   .seg .seg-btn { background: transparent; }
   .seg-btn[aria-pressed="true"] { background: var(--panel); color: var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); }
   .seg-btn:active { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+  .seg-btn:disabled { opacity: 0.45; }
+  #scopeSub { max-width: 44vw; overflow: hidden; text-overflow: ellipsis; }
   .views-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .slider-row { display: flex; align-items: center; gap: 10px; }
   .slider-row input { flex: 1; min-width: 0; accent-color: var(--accent); height: 28px; }
@@ -521,6 +523,13 @@
     </div>
     <div class="tp-body" data-pane="move">
       <div class="m-hint" id="moveHint">Drag an arrow to slide the part, or a ring to turn it.</div>
+      <div class="tp-row" id="scopeRow">
+        <div class="seg" role="group" aria-label="What moves">
+          <button type="button" class="seg-btn" data-mscope="part" aria-pressed="true">This part</button>
+          <button type="button" class="seg-btn" data-mscope="sub" aria-pressed="false" id="scopeSub">Subassembly</button>
+          <button type="button" class="seg-btn" data-mscope="all" aria-pressed="false" id="scopeAll">Whole assembly</button>
+        </div>
+      </div>
       <div class="tp-row">
         <div class="seg" role="group" aria-label="Move or rotate">
           <button type="button" class="seg-btn" data-move="translate" aria-pressed="true">Move</button>

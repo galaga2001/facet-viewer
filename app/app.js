@@ -230,7 +230,7 @@ function select(id, { fly = false, fromTree = false, all = false } = {}) {
   }
   viewer.setSelected(selectedIds);
   if (fly && selected) viewer.zoomTo(selected);
-  if (tool === 'move') { if (selectedIds.length) viewer.startMove(selectedIds, moveMode); else viewer.endMove(); syncMoveUI(); }
+  if (tool === 'move') { moveGroup = null; startMoveTool(); }
   renderInfo();
   markTreeSelection(fromTree);
   markBomSelection();
@@ -368,7 +368,11 @@ $('partList').addEventListener('click', (e) => {
     return;
   }
   const it = byId.get(id);
-  if (it.group) return;
+  // while moving, tapping a subassembly in the list moves that whole subassembly
+  if (it.group) {
+    if (tool === 'move') { moveScope = 'sub'; moveGroup = it; startMoveTool(); }
+    return;
+  }
   if (viewer.items.get(id).hidden) { viewer.setHidden(id, false); updateResetChip(); renderTree(); }
   if (tool === 'measure') setTool(null);
   select(id, { fromTree: true });
@@ -492,12 +496,12 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---------- tools: views, measure, section, explode ----------
-const TOOL_TITLES = { views: 'Views', measure: 'Measure', section: 'Section view', explode: 'Exploded view', move: 'Move part' };
+const TOOL_TITLES = { views: 'Views', measure: 'Measure', section: 'Section view', explode: 'Exploded view', move: 'Move' };
 function setTool(name) {
   if (name && name === tool) name = null;
   if (tool === 'measure') { measure = []; viewer.clearMeasure(); $('mLabel').hidden = true; }
   if (tool === 'section' && name !== 'section') viewer.setSection(null);
-  if (tool === 'move' && name !== 'move') { viewer.endMove(); tool = null; renderInfo(); }
+  if (tool === 'move' && name !== 'move') { viewer.endMove(); moveGroup = null; viewer.setSelected(selectedIds); tool = null; renderInfo(); }
   tool = name;
   syncToolButtons();
   const panel = $('toolPanel');
@@ -520,8 +524,7 @@ function setTool(name) {
   if (tool === 'section') applySection();
   if (tool === 'explode') syncExplodeUI();
   if (tool === 'move') {
-    if (selectedIds.length) viewer.startMove(selectedIds, moveMode);
-    syncMoveUI();
+    startMoveTool();
     renderInfo();
   }
   updateToolHeight();
@@ -530,24 +533,73 @@ function setTool(name) {
 
 // move / rotate
 let moveMode = 'translate';
+let moveScope = 'part'; // what moves: 'part' (the selection), 'sub' (a subassembly), 'all' (every part together)
+let moveGroup = null; // the subassembly picked in the parts list; otherwise the selected part's own
+const drawnParts = () => model.items.filter((x) => !x.group);
+// the innermost subassembly that holds a part
+function groupOf(it) {
+  let best = null;
+  for (const g of model.items) if (g.group && it.path.startsWith(`${g.path}/`) && (!best || g.path.length > best.path.length)) best = g;
+  return best;
+}
+function moveSub() {
+  if (moveGroup) return moveGroup;
+  const it = selected && byId.get(selected);
+  const g = it && groupOf(it);
+  // a subassembly that is the whole model is the same as "whole assembly"
+  return g && drawnParts().some((x) => !x.path.startsWith(`${g.path}/`)) ? g : null;
+}
+function moveTargets() {
+  if (!model) return [];
+  if (moveScope === 'all') return drawnParts().map((x) => x.id);
+  const g = moveScope === 'sub' && moveSub();
+  if (g) return drawnParts().filter((x) => x.path.startsWith(`${g.path}/`)).map((x) => x.id);
+  return selectedIds;
+}
+function startMoveTool() {
+  const ids = moveTargets();
+  if (ids.length) viewer.startMove(ids, moveMode); else viewer.endMove();
+  // show what is about to move: the subassembly glows; the whole model needs no glow
+  viewer.setSelected(moveScope === 'sub' && moveSub() ? ids : selectedIds);
+  syncMoveUI();
+}
 function syncMoveUI() {
   for (const b of document.querySelectorAll('[data-move]')) b.setAttribute('aria-pressed', String(b.dataset.move === moveMode));
   $('snapSeg').hidden = moveMode !== 'translate';
   $('rotNote').hidden = moveMode !== 'rotate';
+  const many = model && drawnParts().length > 1;
+  const sub = many && moveSub();
+  const scope = moveScope === 'sub' && !sub ? 'part' : moveScope;
+  $('scopeRow').hidden = !many;
+  $('scopeSub').hidden = !model?.items.some((x) => x.group);
+  $('scopeSub').disabled = !sub;
+  $('scopeSub').textContent = sub ? `Subassembly: ${sub.label}` : 'Subassembly';
+  $('scopeAll').textContent = model?.kind === 'assembly' ? 'Whole assembly' : 'All parts';
+  for (const b of document.querySelectorAll('[data-mscope]')) b.setAttribute('aria-pressed', String(b.dataset.mscope === scope));
   const it = selected && byId.get(selected);
-  $('moveHint').textContent = it
-    ? `${selectedIds.length > 1 ? `${it.partName} × ${selectedIds.length}` : it.label}: drag an arrow to slide it, or a ring to turn it.`
-    : 'Tap a part to move it.';
-  $('moveReset').disabled = !selectedIds.some((id) => viewer.isMoved(id));
+  const how = 'drag an arrow to slide it, or a ring to turn it.';
+  $('moveHint').textContent = scope === 'all'
+    ? `${model?.kind === 'assembly' ? 'The whole assembly' : 'All parts'}: ${how} Parts keep their places relative to each other.`
+    : scope === 'sub' ? `${sub.label} (${moveTargets().length} parts): ${how}`
+      : it ? `${selectedIds.length > 1 ? `${it.partName} × ${selectedIds.length}` : it.label}: ${how}`
+        : 'Tap a part to move it.';
+  $('moveReset').hidden = scope === 'all';
+  $('moveReset').textContent = scope === 'sub' ? 'Put this subassembly back' : 'Put this part back';
+  $('moveReset').disabled = !moveTargets().some((id) => viewer.isMoved(id));
   $('moveResetAll').disabled = !viewer.anyMoved();
 }
 viewer.onMove = () => { $('moveReset').disabled = false; $('moveResetAll').disabled = false; };
+for (const b of document.querySelectorAll('[data-mscope]')) b.onclick = () => {
+  moveScope = b.dataset.mscope;
+  moveGroup = null;
+  startMoveTool();
+};
 for (const b of document.querySelectorAll('[data-move]')) b.onclick = () => { moveMode = b.dataset.move; viewer.setMoveMode(moveMode); syncMoveUI(); };
 for (const b of document.querySelectorAll('[data-snap]')) b.onclick = () => {
   viewer.setMoveSnap(Number(b.dataset.snap) / 1000);
   for (const x of document.querySelectorAll('[data-snap]')) x.setAttribute('aria-pressed', String(x === b));
 };
-$('moveReset').onclick = () => { viewer.resetMoves(selectedIds); syncMoveUI(); };
+$('moveReset').onclick = () => { viewer.resetMoves(moveTargets()); syncMoveUI(); };
 $('moveResetAll').onclick = () => { viewer.resetMoves(); syncMoveUI(); };
 
 // ---------- export ----------
@@ -905,7 +957,7 @@ function applyLayout() {
     $('libSheet').hidden = true;
     $('bomSheet').hidden = true;
     for (const b of document.querySelectorAll('[data-sheet]')) b.setAttribute('aria-expanded', 'false');
-    if (model) { renderTree(); markTreeSelection(false); }
+    if (model) { renderTree(); markTreeSelection(false); renderInfo(); }
   }
   updateToolHeight();
   updateViewShift();
