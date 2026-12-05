@@ -168,27 +168,52 @@
   #pairBox .search { margin: 0; }
   .tp-foot code { font: 500 12px/1.4 var(--font-mono); background: color-mix(in srgb, var(--ink) 7%, transparent); padding: 1px 5px; border-radius: 5px; }
   .pr-row { display: flex; align-items: center; gap: 10px; }
+  /* build plate: the 3D view fills its box; buttons float over it as see-through pills */
+  #plateBlock {
+    position: relative; width: 100%; height: min(calc(100vw - 32px), 56vh); flex: none;
+    border-radius: 12px; overflow: hidden;
+    --pov-ink: var(--ink);
+    --pov-glass: color-mix(in srgb, var(--panel) 38%, transparent);
+    --pov-line: color-mix(in srgb, var(--ink) 16%, transparent);
+  }
   #plateCv {
-    background: color-mix(in srgb, var(--bg) 80%, #7f8a96); width: min(100%, 460px, 48vh); aspect-ratio: 1; border-radius: 10px; display: block; cursor: grab;
+    position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab;
+    background: color-mix(in srgb, var(--bg) 80%, #7f8a96);
     -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
   }
-  #plateBlock { display: flex; flex-direction: column; gap: 12px; }
+  .pov { position: absolute; display: flex; gap: 6px; pointer-events: none; }
+  .pov > * { pointer-events: auto; }
+  .pov-tl { top: var(--pov-top, 10px); left: var(--pov-left, 10px); }
+  .pov-tr { top: var(--pov-top, 10px); right: var(--pov-right, 10px); }
+  .pov-b { left: var(--pov-left, 10px); right: var(--pov-right, 10px); bottom: var(--pov-bottom, 10px); flex-direction: column; align-items: center; }
+  .pov-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+  .pov-btn, .pov-seg {
+    background: var(--pov-glass); border: 1px solid var(--pov-line); color: var(--pov-ink);
+    -webkit-backdrop-filter: blur(10px) saturate(1.2); backdrop-filter: blur(10px) saturate(1.2);
+    border-radius: 999px;
+  }
+  .pov-btn { height: 30px; padding: 0 12px; font-size: 12.5px; font-weight: 500; white-space: nowrap; }
+  .pov-seg { display: flex; padding: 2px; gap: 2px; }
+  .pov-seg button { height: 26px; padding: 0 11px; border-radius: 999px; font-size: 12.5px; font-weight: 500; color: var(--pov-ink); background: transparent; }
+  .pov-seg button[aria-pressed="true"], .pov-btn[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 88%, transparent); color: #fff; }
+  .pov-btn:disabled { opacity: 0.4; }
+  .pov-btn:active, .pov-seg button:active { background: color-mix(in srgb, var(--accent) 25%, transparent); }
+  #plateNote {
+    margin: 0 0 6px; max-width: 100%; padding: 3px 10px; border-radius: 999px; text-align: center;
+    font-size: 12px; line-height: 1.35; color: var(--pov-ink); background: var(--pov-glass);
+    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  }
   #plateNote:empty { display: none; }
-  /* open Duo: the plate gets the whole other screen, settings dock in the pane */
+  /* open Duo: the plate fills the whole other screen edge to edge, settings dock in the pane */
   #plateStage { display: none; }
-  :root[data-printing][data-paired]:not([data-layout="phone"]) #plateStage {
-    position: absolute; z-index: 7; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: var(--bg); padding: 12px 16px;
+  :root[data-printing][data-paired]:not([data-layout="phone"]) #plateStage { position: absolute; z-index: 7; display: block; background: var(--bg); }
+  :root[data-printing][data-paired][data-layout="split"] #plateStage { top: 0; bottom: 0; left: var(--pane-w); right: 0; }
+  :root[data-printing][data-paired][data-layout="stack"] #plateStage { top: 0; left: 0; right: 0; bottom: var(--pane-h); }
+  #plateStage #plateBlock {
+    height: 100%; border-radius: 0;
+    --pov-top: max(12px, env(safe-area-inset-top, 0px)); --pov-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+    --pov-right: max(12px, env(safe-area-inset-right, 0px)); --pov-left: 12px;
   }
-  :root[data-printing][data-paired][data-layout="split"] #plateStage {
-    top: 0; bottom: 0; left: var(--pane-w); right: 0;
-    padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) 16px;
-  }
-  :root[data-printing][data-paired][data-layout="stack"] #plateStage { top: 0; left: 0; right: 0; bottom: var(--pane-h); padding-top: max(12px, env(safe-area-inset-top, 0px)); }
-  #plateStage #plateBlock { align-items: center; }
-  #plateStage #plateCv { width: var(--plate-w, 400px); height: var(--plate-h, 400px); aspect-ratio: auto; max-width: none; }
-  #plateStage #plateBlock { width: 100%; }
-  #plateStage .tp-row { justify-content: center; }
   :root[data-printing]:not([data-layout="phone"]) #scrim { display: none !important; }
   :root[data-printing][data-layout="split"] #printSheet {
     top: 0; bottom: 0; left: 0; right: auto; width: var(--pane-w); max-height: none; border-radius: 0; z-index: 9;
@@ -709,24 +734,29 @@
       <div id="plateHome"></div>
       <div id="plateBlock">
         <canvas id="plateCv" aria-label="Build plate in 3D. Drag a part to slide it, drag empty space to look around, pinch to zoom, hold a part and twist a second finger to turn it."></canvas>
-        <div class="tp-row">
-          <div class="seg" role="group" aria-label="Assembly on the plate" id="plateMode">
-            <button type="button" class="seg-btn" data-ptog="1" aria-pressed="true">As assembled</button>
-            <button type="button" class="seg-btn" data-ptog="0" aria-pressed="false">Separate parts</button>
-          </div>
-          <button type="button" class="seg-btn" id="plateArrange">Arrange</button>
-          <div class="seg" role="group" aria-label="View">
-            <button type="button" class="seg-btn" data-pview="3d" aria-pressed="true">3D</button>
-            <button type="button" class="seg-btn" data-pview="top" aria-pressed="false">Top</button>
+        <!-- buttons float over the plate view: see-through pills around the edges -->
+        <div class="pov pov-tl">
+          <div class="pov-seg" role="group" aria-label="Assembly on the plate" id="plateMode">
+            <button type="button" data-ptog="1" aria-pressed="true">Assembled</button>
+            <button type="button" data-ptog="0" aria-pressed="false">Separate</button>
           </div>
         </div>
-        <div class="tp-row">
-          <button type="button" class="seg-btn" id="plateFlatAll">Lay all flat</button>
-          <button type="button" class="seg-btn" id="plateRot">Turn 90°</button>
-          <button type="button" class="seg-btn" id="plateLay" aria-pressed="false">Lay flat</button>
-          <button type="button" class="seg-btn" id="plateUpright">As modelled</button>
+        <div class="pov pov-tr">
+          <div class="pov-seg" role="group" aria-label="View">
+            <button type="button" data-pview="3d" aria-pressed="true">3D</button>
+            <button type="button" data-pview="top" aria-pressed="false">Top</button>
+          </div>
         </div>
-        <p class="tp-foot" id="plateNote"></p>
+        <div class="pov pov-b">
+          <p id="plateNote"></p>
+          <div class="pov-row">
+            <button type="button" class="pov-btn" id="plateFlatAll">Lay all flat</button>
+            <button type="button" class="pov-btn" id="plateLay" aria-pressed="false">Lay flat</button>
+            <button type="button" class="pov-btn" id="plateRot">Turn 90°</button>
+            <button type="button" class="pov-btn" id="plateUpright">As modelled</button>
+            <button type="button" class="pov-btn" id="plateArrange">Arrange</button>
+          </div>
+        </div>
       </div>
       <label class="pr-row"><span class="tp-label">Quality</span><select id="prProcess"></select></label>
       <label class="pr-row"><span class="tp-label">Filament</span><select id="prFilament"></select></label>

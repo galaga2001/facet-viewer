@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v19'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v20'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types
@@ -731,7 +731,6 @@ function syncPlateUI() {
       : it ? `${it.name}${it.rot ? ` · turned ${Math.round(it.rot)}°` : ''}${tilted ? ' · laid flat' : ''}`
         : 'Drag a part to move it. Drag empty space to look around, pinch to zoom.';
   $('prSlice').disabled = !pr.presets || off === total;
-  if (document.documentElement.dataset.printing && layout !== 'phone') sizePlate();
 }
 for (const x of document.querySelectorAll('[data-ptog]')) x.onclick = () => { pr.together = x.dataset.ptog === '1'; $('prResult').hidden = true; buildPlate(); };
 $('plateRot').onclick = () => plateEd.rotateSelected(90);
@@ -757,19 +756,7 @@ function placePlate() {
   const block = $('plateBlock');
   if (docked && block.parentElement !== $('plateStage')) $('plateStage').append(block);
   if (!docked && block.parentElement !== $('printBox')) $('plateHome').after(block);
-  if (docked) sizePlate();
-  plateEd.draw();
-}
-function sizePlate() {
-  const st = $('plateStage');
-  const cs = getComputedStyle(st);
-  const w = st.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  let rest = 0;
-  for (const c of $('plateBlock').children) if (c !== $('plateCv') && c.offsetHeight) rest += c.offsetHeight + 12;
-  const h = st.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - rest;
-  // the 3D view can use the whole screen, not just a square
-  document.documentElement.style.setProperty('--plate-w', `${Math.max(180, Math.floor(w))}px`);
-  document.documentElement.style.setProperty('--plate-h', `${Math.max(180, Math.floor(h))}px`);
+  plateEd.draw(); // the view fills its box and re-frames itself when the box changes size
 }
 window.facetPlacePlate = placePlate;
 window.facetPlate = plateEd; // for console debugging, like window.facetViewer

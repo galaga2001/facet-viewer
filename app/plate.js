@@ -86,27 +86,30 @@ export class PlateEditor {
   _buildPlate() {
     const S = this.size;
     const g = new THREE.Group();
+    // the bed under the plate: its top sits well below the plate surface (a hair's gap made the two
+    // fight for depth while orbiting, flashing black patches)
     const base = new THREE.Mesh(new THREE.BoxGeometry(S + 8, S + 8, 3), new THREE.MeshStandardMaterial({ color: 0x2a2e33, roughness: 0.9 }));
-    base.position.set(S / 2, S / 2, -1.52);
+    base.position.set(S / 2, S / 2, -2.5);
     g.add(base);
-    const top = new THREE.Mesh(new THREE.PlaneGeometry(S, S), new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.95 }));
-    top.position.set(S / 2, S / 2, 0);
+    // the plate: one slab whose top face is exactly z = 0 (nothing else drawn at that height)
+    const top = new THREE.Mesh(new THREE.BoxGeometry(S, S, 1), new THREE.MeshStandardMaterial({ color: 0x4a5058, roughness: 0.95 }));
+    top.position.set(S / 2, S / 2, -0.5);
     g.add(top);
     const lines = [];
-    for (let mm = 10; mm < S; mm += 10) lines.push(mm, 0, 0.05, mm, S, 0.05, 0, mm, 0.05, S, mm, 0.05);
+    for (let mm = 10; mm < S; mm += 10) lines.push(mm, 0, 0.15, mm, S, 0.15, 0, mm, 0.15, S, mm, 0.15);
     const grid = new THREE.BufferGeometry();
     grid.setAttribute('position', new THREE.Float32BufferAttribute(lines, 3));
     g.add(new THREE.LineSegments(grid, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.12 })));
     const major = [];
-    for (let mm = 50; mm < S; mm += 50) major.push(mm, 0, 0.06, mm, S, 0.06, 0, mm, 0.06, S, mm, 0.06);
+    for (let mm = 50; mm < S; mm += 50) major.push(mm, 0, 0.2, mm, S, 0.2, 0, mm, 0.2, S, mm, 0.2);
     const mg = new THREE.BufferGeometry();
     mg.setAttribute('position', new THREE.Float32BufferAttribute(major, 3));
     g.add(new THREE.LineSegments(mg, new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25 })));
     if (this.exclude) {
       // the corner the printer keeps clear (purge chute / cutter)
       const sh = new THREE.Shape(this.exclude.map(([x, y]) => new THREE.Vector2(x, y)));
-      const ex = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16 }));
-      ex.position.z = 0.08;
+      const ex = new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.16, depthWrite: false }));
+      ex.position.z = 0.25;
       g.add(ex);
     }
     // a lip along the front edge, so it is clear which way the plate faces
@@ -386,14 +389,34 @@ export class PlateEditor {
     this.viewName = name;
     const S = this.size, c = this.controls;
     c.target.set(S / 2, S / 2, 0);
-    const dir = name === 'top' ? new THREE.Vector3(0, -0.0001, 1) : new THREE.Vector3(-0.3, -1, 0.9);
-    // far enough back that the whole plate fits, whatever the screen shape
-    const vf = THREE.MathUtils.degToRad(this.camera.fov);
-    const hf = 2 * Math.atan(Math.tan(vf / 2) * (this.camera.aspect || 1));
-    const radius = S * (name === 'top' ? 0.6 : 0.66);
-    const d = radius / Math.sin(Math.min(vf, hf) / 2);
-    this.camera.position.copy(c.target).addScaledVector(dir.normalize(), d);
-    this.camera.lookAt(c.target);
+    const dir = (name === 'top' ? new THREE.Vector3(0, -0.0001, 1) : new THREE.Vector3(-0.3, -1, 0.9)).normalize();
+    // Centre the plate on screen and size it to fill most of the view, leaving bands at the top and
+    // bottom for the floating buttons: project the plate's corners, then pan and dolly (a few rounds).
+    const cam = this.camera;
+    const target = new THREE.Vector3(S / 2, S / 2, 0);
+    const corners = [];
+    for (const z of [0, -3]) for (const [x, y] of [[0, 0], [S, 0], [0, S], [S, S]]) corners.push(new THREE.Vector3(x, y, z));
+    const fillX = 0.9, fillY = 0.72;
+    let d = S * 2.5;
+    const right = new THREE.Vector3(), up = new THREE.Vector3(), v = new THREE.Vector3();
+    for (let k = 0; k < 6; k++) {
+      cam.position.copy(target).addScaledVector(dir, d);
+      cam.lookAt(target);
+      cam.updateMatrixWorld(true);
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const p of corners) {
+        v.copy(p).project(cam);
+        x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+      }
+      const halfH = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2) * d, halfW = halfH * cam.aspect;
+      right.setFromMatrixColumn(cam.matrixWorld, 0);
+      up.setFromMatrixColumn(cam.matrixWorld, 1);
+      target.addScaledVector(right, ((x0 + x1) / 2) * halfW).addScaledVector(up, ((y0 + y1) / 2) * halfH);
+      d *= Math.max((x1 - x0) / 2 / fillX, (y1 - y0) / 2 / fillY);
+    }
+    cam.position.copy(target).addScaledVector(dir, d);
+    c.target.copy(target);
+    cam.lookAt(target);
     c.update();
     this.draw();
   }
@@ -583,7 +606,7 @@ export class PlateEditor {
       const isBad = bad.has(it);
       for (const b of it.bodies) { b.mat.emissive.setHex(isBad ? 0xc8553d : 0x000000); b.mat.emissiveIntensity = isBad ? 0.45 : 0; }
       if (i !== this.sel && !isBad) return;
-      const pts = this._pts(it, it.x, it.y).map(([x, y]) => new THREE.Vector3(x, y, 0.15));
+      const pts = this._pts(it, it.x, it.y).map(([x, y]) => new THREE.Vector3(x, y, 0.45));
       const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
         i === this.sel ? (this.selMat ||= new THREE.LineBasicMaterial({ color: 0x5b8cff })) : (this.badMat ||= new THREE.LineBasicMaterial({ color: 0xe0634a })));
       this.marks.add(line);
@@ -592,7 +615,7 @@ export class PlateEditor {
         const shape = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, p.y)));
         const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape),
           (this.selFill ||= new THREE.MeshBasicMaterial({ color: 0x5b8cff, transparent: true, opacity: 0.28, depthWrite: false })));
-        fill.position.z = 0.12;
+        fill.position.z = 0.35;
         this.marks.add(fill);
       }
     });
@@ -609,6 +632,14 @@ export class PlateEditor {
       if (this.viewName) return this.view(this.viewName); // re-frame for the new shape (draws again)
     }
     this._paintSelection(); // selection glow + live red "off the plate" warning
+    // depth range from the camera's distance: a near plane far from the eye keeps depth precise
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    const near = Math.max(2, dist / 25), far = dist * 6 + 1000;
+    if (Math.abs(this.camera.near - near) > 0.01 || Math.abs(this.camera.far - far) > 1) {
+      this.camera.near = near;
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
+    }
     this.renderer.render(this.scene, this.camera);
   }
 }
