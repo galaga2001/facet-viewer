@@ -1,0 +1,132 @@
+# Builds the iPhone app (Capacitor shell in ios/ around the web app in app/) on a GitHub Mac.
+# Every push: build for the simulator, run it, keep screenshots + the app's console log (artifact "simulator").
+# Run it by hand (Actions > iPhone app > Run workflow) with "testflight" ticked to sign it and send it to
+# TestFlight. That needs these repository secrets (Settings > Secrets and variables > Actions):
+#   APPLE_TEAM_ID   10-character Team ID (developer.apple.com > Membership)
+#   ASC_KEY_ID      App Store Connect API key ID (Users and Access > Integrations > App Store Connect API, role Admin)
+#   ASC_ISSUER_ID   the Issuer ID shown above that key list
+#   ASC_KEY_P8      the whole text of the downloaded AuthKey_XXXX.p8 file
+# Xcode signs in the cloud with that key, so no Mac and no certificate files are needed.
+name: iPhone app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'ios/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.json'
+      - 'tools/build_web.sh'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: 'Sign and send to TestFlight'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      BUNDLE_ID: io.github.galaga2001.facet
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+      - name: Install Capacitor
+        run: npm ci
+      - name: Copy the web app into the iOS project
+        run: npm run sync:ios
+      - name: Xcode
+        run: xcodebuild -version
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim CODE_SIGNING_ALLOWED=NO build | tail -n 30
+
+      - name: Run it in a simulator
+        run: |
+          mkdir -p out
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          c = [x for k, v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPhone")]
+          pro = [x for x in c if "Pro Max" in x["name"]] or c
+          print(sorted(pro, key=lambda x: x["name"])[-1]["udid"])')
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl ui "$UDID" appearance light
+          APP=$(ls -d build/sim/Build/Products/Debug-iphonesimulator/*.app | head -n 1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch --console-pty "$UDID" "$BUNDLE_ID" > out/console.log 2>&1 &
+          sleep 30
+          xcrun simctl io "$UDID" screenshot out/1-light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 6
+          xcrun simctl io "$UDID" screenshot out/2-dark.png
+          kill %1 2>/dev/null || true
+          echo "---- app console ----"
+          tail -n 60 out/console.log
+          if grep -q "Facet v.* native ios plugins=Filesystem,Share" out/console.log; then
+            echo "The web app started inside the native shell with both plugins."
+          else
+            echo "::warning::Didn't see the app's start-up line in the console log; check the screenshots."
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator
+          path: out/
+          if-no-files-found: ignore
+
+      - name: Sign and send to TestFlight
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight && env.ASC_KEY_ID != ''
+        run: |
+          set -o pipefail
+          KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Facet.xcarchive \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            "${AUTH[@]}" archive | tail -n 30
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath build/Facet.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist -exportPath build/export "${AUTH[@]}"
+          rm -f "$KEY"
+          echo "Build ${{ github.run_number }} sent. It shows in App Store Connect > TestFlight after Apple processes it (5-30 min)."
+      - name: TestFlight not set up yet
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight && env.ASC_KEY_ID == ''
+        run: echo "::notice::Add the APPLE_TEAM_ID / ASC_* secrets (see the top of ios.yml) to send builds to TestFlight."

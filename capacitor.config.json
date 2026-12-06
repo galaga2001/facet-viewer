@@ -1,0 +1,10 @@
+{
+  "appId": "io.github.galaga2001.facet",
+  "appName": "Facet",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "scrollEnabled": false,
+    "backgroundColor": "#e9edf1"
+  }
+}

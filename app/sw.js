@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v25'; // keep in step with APP_VERSION in app.js
+const VERSION = 'facet-v26'; // keep in step with APP_VERSION in app.js
 const SHELL = [
   './',
   'index.html',
@@ -15,20 +15,19 @@ const SHELL = [
   'icons/icon-192.png',
   'icons/icon-512.png',
   'samples/TR-A-000_Tricorder.b64.txt',
-];
-const CDN = [
-  'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js',
-  'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/OrbitControls.js',
-  'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js',
-  'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/TransformControls.js',
-  'https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js',
-  'https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs',
+  // libraries live in the app itself (pinned copies: three 0.170.0, fflate 0.8.2, fzstd 0.1.1)
+  'vendor/three/three.module.js',
+  'vendor/three/addons/controls/OrbitControls.js',
+  'vendor/three/addons/controls/TransformControls.js',
+  'vendor/three/addons/environments/RoomEnvironment.js',
+  'vendor/fflate.js',
+  'vendor/fzstd.mjs',
 ];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(VERSION)
-      .then((c) => c.addAll([...SHELL, ...CDN.map((u) => new Request(u, { mode: 'cors' }))]))
+      .then((c) => c.addAll(SHELL))
       .then(() => self.skipWaiting()),
   );
 });

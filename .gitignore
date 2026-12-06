@@ -4,3 +4,12 @@ desktop.ini
 *.tmp
 __pycache__/
 app/_test/
+# iPhone app: npm packages and build output (made by the cloud build, never on Google Drive)
+node_modules/
+www/
+_site/
+ios/App/App/public/
+ios/App/App/capacitor.config.json
+ios/App/App/config.xml
+ios/DerivedData/
+build/

@@ -39,7 +39,8 @@ import facet_bridge as fb  # noqa: E402
 VERSION = '0.1'
 PORT = 8780
 APP_URL = 'https://galaga2001.github.io/facet-viewer/'
-ORIGINS = {'https://galaga2001.github.io', 'http://localhost:8765', 'http://127.0.0.1:8765'}
+ORIGINS = {'https://galaga2001.github.io', 'http://localhost:8765', 'http://127.0.0.1:8765',
+           'capacitor://localhost'}  # the App Store app (Capacitor serves the page from this origin on iOS)
 # Not under AppData: the Microsoft Store build of Python silently redirects AppData writes into its
 # own package folder, where nothing else (or the person) would find them.
 DATA = Path.home() / 'FacetBridge'

@@ -7,7 +7,9 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v25'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v26'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+// inside the App Store app (Capacitor shell, ios/): native share sheet for saving, no service worker
+const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types
@@ -1038,6 +1040,10 @@ $('exportGo').onclick = async () => {
 // Returns false when the phone wants a fresh tap first (large files take long enough for iOS to ask).
 async function saveFile(file) {
   if (!topLevel) { toast('Saving files works in the installed app: galaga2001.github.io/facet-viewer'); return true; }
+  if (NATIVE) {
+    try { await saveFileNative(file); } catch (e) { console.error(e); toast("Couldn't hand the file over. Try again."); }
+    return true;
+  }
   try {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: file.name }); return true; }
   } catch (e) {
@@ -1053,6 +1059,24 @@ async function saveFile(file) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   return true;
+}
+// App Store app: the web view can't download, so write the file to the app's cache and open the iOS share sheet
+// (Capacitor Filesystem + Share plugins, called through the bridge Capacitor injects; no bundler needed)
+async function saveFileNative(file) {
+  const cap = window.Capacitor;
+  const data = await new Promise((ok, bad) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(',')[1] || '');
+    r.onerror = () => bad(r.error);
+    r.readAsDataURL(file);
+  });
+  const path = file.name.replace(/[\\/:*?"<>|]+/g, '_');
+  const { uri } = await cap.nativePromise('Filesystem', 'writeFile', { path, data, directory: 'CACHE' });
+  try {
+    await cap.nativePromise('Share', 'share', { title: file.name, files: [uri] });
+  } catch (e) {
+    if (!/cancel/i.test(e?.message || '')) throw e; // closing the share sheet isn't an error
+  }
 }
 function syncToolButtons() {
   for (const b of document.querySelectorAll('[data-tool]')) {
@@ -1402,3 +1426,4 @@ if (topLevel && 'serviceWorker' in navigator && location.protocol === 'https:') 
 }
 $('updateToast').onclick = () => location.reload();
 $('appVersion').textContent = APP_VERSION;
+if (NATIVE) console.info(`Facet ${APP_VERSION} native ${window.Capacitor.getPlatform()} plugins=${['Filesystem', 'Share'].filter((p) => window.Capacitor.isPluginAvailable(p)).join(',')}`);

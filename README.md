@@ -5,6 +5,15 @@ Opens real `.SLDPRT` / `.SLDASM` files directly on the phone. No SOLIDWORKS, no 
 ## Folders
 - `app/` — the web app (no build step). `index.html` + `app.js` (UI) + `viewer.js` (three.js 3D view) + `swfile.js` (SOLIDWORKS file reader). `samples/` holds the Tricorder assembly used as the opening sample.
 - `proof/` — the original Python decoders and renders that proved the format (2026-12-04).
+- `app/vendor/` — pinned copies of three.js 0.170.0, fflate 0.8.2 and fzstd 0.1.1 (MIT, licences alongside) so the app starts offline. occt-import-js (STEP/IGES, LGPL) still loads from jsDelivr on demand.
+- `ios/` — the App Store app: a Capacitor 9 shell (Swift Package Manager, no CocoaPods) that shows the web app. See "iPhone app" below.
+
+## iPhone app (App Store build, 2026-12-05)
+- Capacitor shell, bundle id `io.github.galaga2001.facet`, display name Facet, iOS 16+, iPhone + iPad. `capacitor.config.json` → `webDir: www`, made by `tools/build_web.sh www` (the same wrap the Pages build uses).
+- No Mac: `.github/workflows/ios.yml` builds on a GitHub Mac. Every push touching the app builds for the simulator, runs it, and keeps `1-light.png`, `2-dark.png` and `console.log` as the "simulator" artifact (the app logs `Facet vNN native ios plugins=Filesystem,Share` at start). A manual run (Actions → iPhone app → Run workflow) also signs with an App Store Connect API key (cloud signing, no certificate files) and uploads to TestFlight; secrets listed at the top of `ios.yml`.
+- `node_modules/` is never installed on Google Drive (thousands of files): to change Capacitor packages or regenerate `ios/`, work in a temp folder (portable Node is fine), then copy back `package.json`, `package-lock.json` and `ios/` (minus `App/App/public`, `capacitor.config.json`, `config.xml`).
+- In the app (`NATIVE` in `app.js`): no service worker; saving files writes to the app cache and opens the iOS share sheet via `Capacitor.nativePromise('Filesystem'|'Share', …)` (WKWebView ignores `<a download>`). The page origin is `capacitor://localhost` (allowed in `bridge/bridge_server.py` ORIGINS).
+- Template fixes kept in `ios/App/App/Info.plist`: `UIRequiredDeviceCapabilities` = arm64 (template said armv7), `ITSAppUsesNonExemptEncryption` = false (HTTPS only). Icon = `AppIcon-512@2x.png` (1024 px redraw of the web icon); splash = plain #e9edf1.
 
 ## Live site
 https://galaga2001.github.io/facet-viewer/ — public repo https://github.com/galaga2001/facet-viewer.
