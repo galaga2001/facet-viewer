@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v24'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v25'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
 const DEFAULT_PART = '#aab5c0';
 // stored as base64 text because the host only serves text and web media types

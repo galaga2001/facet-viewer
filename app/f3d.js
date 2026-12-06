@@ -972,8 +972,152 @@ export class Tess {
   }
 }
 
+// ---------- design structure (components, occurrences, placement) ----------
+// BulkStream.dat is a stream of objects, each "u32 n, n ASCII digits (class number), u32 id, fields".
+// Class numbers differ between files, so objects are recognised by content:
+//   occurrence = has the text "GatedByParent"; first reference = its component, last = the parent
+//                component's occurrence list; may hold a 4x4 (row-major, p' = M p, cm) local matrix
+//   override   = holds a 4x4 and references only occurrences/components: the absolute placement of the
+//                occurrence path made of those occurrences (assembly-context moves, joints)
+//   BREP link  = holds "BREP.<guid>.smb"; references an object that references the owning component
+// A reference is 0x01, u32 id, u32 0.
+export function readDesign(d) {
+  const dv = new DataView(d.buffer, d.byteOffset, d.byteLength);
+  const latin = new TextDecoder('latin1');
+  const objs = [];
+  for (let p = 0; p + 12 < d.length; p++) {
+    const n = dv.getUint32(p, true);
+    if (n < 1 || n > 4) continue;
+    let ok = true;
+    for (let k = 0; k < n; k++) { const c = d[p + 4 + k]; if (c < 48 || c > 57) { ok = false; break; } }
+    if (!ok) continue;
+    const id = dv.getUint32(p + 4 + n, true);
+    if (id < 100000) objs.push({ p, id });
+  }
+  objs.forEach((o, i) => { o.end = i + 1 < objs.length ? objs[i + 1].p : d.length; });
+  const byId = new Map();
+  for (const o of objs) { if (!byId.has(o.id)) byId.set(o.id, []); byId.get(o.id).push(o); }
+  const refs = (o) => {
+    const r = [];
+    for (let p = o.p + 8; p + 9 <= o.end; p++) {
+      if (d[p] !== 1) continue;
+      const id = dv.getUint32(p + 1, true);
+      if (id > 0 && byId.has(id) && dv.getUint32(p + 5, true) === 0) r.push(id);
+    }
+    return r;
+  };
+  const text = (o) => latin.decode(d.subarray(o.p, o.end));
+  const u16 = (o) => {
+    const out = [];
+    for (let p = o.p; p + 4 < o.end; p++) {
+      const n = dv.getUint32(p, true);
+      if (n < 2 || n > 200 || p + 4 + 2 * n > o.end) continue;
+      let s = '', ok = true;
+      for (let k = 0; k < n; k++) { const c = dv.getUint16(p + 4 + 2 * k, true); if (c < 32 || c > 0xfff0) { ok = false; break; } s += String.fromCharCode(c); }
+      if (ok) { out.push(s); p += 3 + 2 * n; }
+    }
+    return out;
+  };
+  // 4x4 row-major with last row 0 0 0 1 and unit rotation columns
+  const matrix = (o) => {
+    for (let p = o.p; p + 128 <= o.end; p++) {
+      if (dv.getFloat64(p + 120, true) !== 1 || dv.getFloat64(p + 96, true) !== 0 || dv.getFloat64(p + 104, true) !== 0 || dv.getFloat64(p + 112, true) !== 0) continue;
+      const m = [];
+      for (let k = 0; k < 16; k++) m.push(dv.getFloat64(p + 8 * k, true));
+      if (!m.every(Number.isFinite)) continue;
+      if (Math.abs(Math.hypot(m[0], m[4], m[8]) - 1) > 1e-6 || Math.abs(Math.hypot(m[1], m[5], m[9]) - 1) > 1e-6) continue;
+      return m;
+    }
+    return null;
+  };
+  const occs = new Map();
+  for (const o of objs) o.cls = latin.decode(d.subarray(o.p + 4, o.p + 4 + dv.getUint32(o.p, true)));
+  for (const o of objs) {
+    if (!text(o).includes('GatedByParent')) continue;
+    const r = refs(o);
+    if (r.length < 2) continue;
+    occs.set(o.id, { id: o.id, comp: r[0], holder: r[r.length - 1], local: matrix(o) });
+  }
+  // up axis: in the AssetSettings object the first u32 that is 1 or 2 between runs of zeros; 1 = Z up
+  let upZ = false;
+  const head = latin.decode(d.subarray(0, Math.min(d.length, 8192)));
+  const a = head.indexOf('AssetSettings');
+  if (a >= 0) {
+    for (let p = a + 13; p < a + 200 && p + 12 < d.length; p++) {
+      const v = dv.getUint32(p, true);
+      if ((v === 1 || v === 2) && d[p - 1] === 0 && dv.getUint32(p + 4, true) === 0) { upZ = v === 1; break; }
+    }
+  }
+  if (!occs.size) return { upZ, instances: new Map(), rootName: '' };
+  const comps = new Set([...occs.values()].map((x) => x.comp));
+  // occurrence list (holder) -> component that owns it
+  const owner = new Map();
+  for (const c of comps) for (const o of byId.get(c) || []) for (const r of refs(o)) if (!owner.has(r)) owner.set(r, c);
+  const children = new Map();
+  for (const oc of occs.values()) {
+    const parent = owner.get(oc.holder);
+    if (parent === undefined || parent === oc.comp) continue;
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(oc);
+  }
+  const isChild = new Set([...children.values()].flat().map((x) => x.comp));
+  const root = [...comps].find((c) => !isChild.has(c) && children.has(c)) ?? [...comps].find((c) => !isChild.has(c));
+  // absolute placements of occurrence paths
+  // (several classes can hold a matrix and occurrence references, e.g. joints: use the commonest)
+  const cand = [];
+  for (const o of objs) {
+    if (occs.has(o.id)) continue;
+    const path = [...new Set(refs(o).filter((x) => occs.has(x)))].sort((a, b) => a - b);
+    if (!path.length) continue;
+    const m = matrix(o);
+    if (m) cand.push({ cls: o.cls, key: path.join(','), m });
+  }
+  const count = new Map();
+  for (const c of cand) count.set(c.cls, (count.get(c.cls) || 0) + 1);
+  const ovCls = [...count].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const overrides = new Map();
+  for (const c of cand) if (c.cls === ovCls) overrides.set(c.key, c.m);
+  const name = (c) => {
+    const s = (byId.get(c) || []).flatMap(u16).filter((x) => !/^[0-9A-Fa-f]{8}-[0-9A-Fa-f-]{20,}$/.test(x) && !/^(Prism|Part Number$|Description$|NOT SPECIFIED$)/.test(x) && !/^BREP\./.test(x));
+    return s[s.length - 1] || '';
+  };
+  // which component each BREP blob belongs to
+  const brepComp = new Map();
+  for (const o of objs) {
+    const s = u16(o).find((x) => /^BREP\.[0-9a-f-]+\.smb$/i.test(x));
+    if (!s) continue;
+    const guid = s.slice(5, -4).toLowerCase();
+    let c = refs(o).find((x) => comps.has(x));
+    if (c === undefined) for (const r of refs(o)) { for (const q of byId.get(r) || []) { c = refs(q).find((x) => comps.has(x)); if (c !== undefined) break; } if (c !== undefined) break; }
+    if (c !== undefined) brepComp.set(guid, c);
+  }
+  const mul = (a, b) => {
+    const m = new Array(16).fill(0);
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) for (let k = 0; k < 4; k++) m[4 * i + j] += a[4 * i + k] * b[4 * k + j];
+    return m;
+  };
+  const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  // every placement of every component, walking the occurrence tree from the root
+  const places = new Map([[root, [{ m: null, path: '' }]]]);
+  const walk = (c, M, path, depth) => {
+    if (depth > 32) return;
+    for (const oc of children.get(c) || []) {
+      const p2 = [...path, oc.id];
+      const key = [...p2].sort((a, b) => a - b).join(',');
+      const W = overrides.get(key) || mul(M, oc.local || I);
+      if (!places.has(oc.comp)) places.set(oc.comp, []);
+      places.get(oc.comp).push({ m: W, path: key });
+      walk(oc.comp, W, p2, depth + 1);
+    }
+  };
+  walk(root, I, [], 0);
+  const instances = new Map();
+  for (const [guid, c] of brepComp) instances.set(guid, { name: name(c), places: places.get(c) || [] });
+  return { upZ, instances, rootName: name(root) };
+}
+
 // ---------- file ----------
-// Returns { bodies: [{ name, P, N, I, faces }] (metres), preview: png bytes or null, notes, stats }.
+// Returns { bodies: [{ name, P, N, I, faces }] (metres, Y up), preview: png bytes or null, stats }.
 export async function readF3D(bytes, progress = () => {}) {
   const zip = readZip(bytes);
   // the design asset ([Active] marks whichever workspace was open: Design, or Toolpath when saved from CAM)
@@ -981,9 +1125,14 @@ export async function readF3D(bytes, progress = () => {}) {
   const breps = active.filter((e) => /Breps\.BlobParts\/[^/]+\.smb$/i.test(e.name));
   const pv = active.find((e) => /Previews\/small\.png$/i.test(e.name));
   const preview = pv ? await zip.read(pv) : null;
+  // component tree and placements (BulkStream of the design segment; "Design1" in older files)
+  let design = null;
+  const bs = active.find((e) => /(FusionDesignSegmentType1|Design1)\/BulkStream\.dat$/i.test(e.name));
+  if (bs) { try { design = readDesign(await zip.read(bs)); } catch (err) { console.warn('f3d design', err); } }
+  const upZ = !!design?.upZ;
   const bodies = [];
   const skipped = {};
-  let faults = 0, sheets = 0;
+  let faults = 0, sheets = 0, placed = 0;
   const tick = () => new Promise((r) => setTimeout(r, 0));
   for (const [k, e] of breps.entries()) {
     progress(`Reading geometry ${k + 1}/${breps.length}`);
@@ -999,13 +1148,40 @@ export async function readF3D(bytes, progress = () => {}) {
     }
     const diag = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1;
     const tess = new Tess(sab, diag * 3e-4);
-    const m = sab.unit / 1000; // model units -> metres
+    const s = sab.unit / 1000; // model units -> metres
+    const guid = (e.name.match(/BREP\.([0-9a-f-]+)\.smb$/i)?.[1] || '').toLowerCase();
+    const inst = design?.instances.get(guid);
+    const places = inst?.places.length ? inst.places : [{ m: null }];
+    if (inst?.places.length) placed++;
+    const own = [];
     for (const [bi, en] of sab.ents.entries()) {
       if (en.type !== 'body') continue;
       const b = tess.body(bi);
       if (!b) { sheets++; continue; }
-      if (!b.I.length) continue;
-      bodies.push({ name: `Body ${bodies.length + 1}`, P: b.P.map((x) => x * m), N: b.N, I: b.I, faces: b.faces, open: b.open });
+      if (b.I.length) own.push(b);
+    }
+    // name bodies among the ones that will be shown (open sheets are dropped when solids exist)
+    const named = own.some((b) => !b.open) ? own.filter((b) => !b.open) : own;
+    for (const b of own) {
+      const j = named.indexOf(b);
+      const base = inst?.name || '';
+      const name = base ? (named.length > 1 && j >= 0 ? `${base} Body ${j + 1}` : base) : '';
+      for (const pl of places) {
+        const M = pl.m;
+        const n = b.P.length;
+        const P = new Array(n), N = new Array(n);
+        for (let i = 0; i < n; i += 3) {
+          let x = b.P[i], y = b.P[i + 1], z = b.P[i + 2], nx = b.N[i], ny = b.N[i + 1], nz = b.N[i + 2];
+          if (M) {
+            [x, y, z] = [M[0] * x + M[1] * y + M[2] * z + M[3], M[4] * x + M[5] * y + M[6] * z + M[7], M[8] * x + M[9] * y + M[10] * z + M[11]];
+            [nx, ny, nz] = [M[0] * nx + M[1] * ny + M[2] * nz, M[4] * nx + M[5] * ny + M[6] * nz, M[8] * nx + M[9] * ny + M[10] * nz];
+          }
+          if (upZ) { [y, z] = [z, -y]; [ny, nz] = [nz, -ny]; } // the viewer is Y up
+          P[i] = x * s; P[i + 1] = y * s; P[i + 2] = z * s;
+          N[i] = nx; N[i + 1] = ny; N[i + 2] = nz;
+        }
+        bodies.push({ name, P, N, I: b.I, faces: b.faces, open: b.open });
+      }
       await tick();
     }
     for (const [ty, n] of Object.entries(tess.skipped)) skipped[ty] = (skipped[ty] || 0) + n;
@@ -1014,6 +1190,10 @@ export async function readF3D(bytes, progress = () => {}) {
   // keep open bodies only when there are no solids at all (a surface-only design)
   const solids = bodies.filter((b) => !b.open);
   const shown = solids.length ? solids : bodies;
-  shown.forEach((b, i) => { b.name = `Body ${i + 1}`; });
-  return { bodies: shown, preview, skipped, faults, sheets: sheets + bodies.length - shown.length, breps: breps.length };
+  let k = 0;
+  for (const b of shown) if (!b.name) b.name = `Body ${++k}`;
+  return {
+    bodies: shown, preview, skipped, faults, sheets: sheets + bodies.length - shown.length,
+    breps: breps.length, placed: design ? placed : 0, upZ, title: design?.rootName || '',
+  };
 }

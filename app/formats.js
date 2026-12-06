@@ -407,11 +407,11 @@ export async function buildOtherModel(entries, progress = () => {}) {
           for (const en of z.entries) if (/\.f3d$/i.test(en.name)) designs.push({ name: baseName(en.name), bytes: await z.read(en) });
         }
         const items = [];
-        let preview = null, comps = 0, lost = 0;
+        let preview = null, unplaced = 0, lost = 0;
         for (const d of designs) {
           const r = await readF3D(d.bytes, (t) => progress(`${name}: ${t}`));
           preview = preview || r.preview;
-          comps += r.breps;
+          if (r.breps > 1) unplaced += r.breps - r.placed;
           lost += r.faults + Object.values(r.skipped).reduce((a, b) => a + b, 0);
           const many = r.bodies.length > 1 || designs.length > 1;
           for (const [i, b] of r.bodies.entries()) {
@@ -423,7 +423,7 @@ export async function buildOtherModel(entries, progress = () => {}) {
           }
         }
         if (!items.length) throw new Error('no solids');
-        if (comps > 1) notes.push('Fusion component positions aren\'t read yet, so parts of a multi-component design may sit apart from where they belong.');
+        if (unplaced) notes.push(`${unplaced} component${unplaced === 1 ? '' : 's'} in ${name} couldn't be placed (older Fusion files keep positions differently), so ${unplaced === 1 ? 'it' : 'they'} may sit apart from where ${unplaced === 1 ? 'it belongs' : 'they belong'}.`);
         if (lost) notes.push(`${lost} face${lost === 1 ? '' : 's'} in ${name} couldn't be drawn and ${lost === 1 ? 'is' : 'are'} missing.`);
         files.push({ name, fmt, items, preview });
         continue;
