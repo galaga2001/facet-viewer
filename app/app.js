@@ -492,7 +492,7 @@ $('bomCopy').onclick = () => {
     ta.select();
     let ok = false;
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
-    ok ? done() : toast("Couldn't copy here. Try again from Safari.");
+    ok ? done() : toast(NATIVE ? "Couldn't copy. Use Save CSV instead." : "Couldn't copy here. Try again from Safari.");
   };
   try { navigator.clipboard.writeText(csv).then(done, fallback); } catch (e) { fallback(); }
 };
@@ -929,6 +929,9 @@ for (const x of document.querySelectorAll('[data-pscope]')) x.onclick = () => { 
 for (const x of document.querySelectorAll('[data-psup]')) x.onclick = () => { pr.sup = x.dataset.psup; clearJob(); syncPrint(); };
 for (const id of ['prProcess', 'prFilament', 'prBed']) $(id).onchange = () => { clearJob(); if (id === 'prFilament') pr.filPicked = true; };
 $('printBtn').onclick = openPrint;
+// App Store build: Print needs the home-PC bridge, which App Review (and most people) can't use yet; the website keeps it
+const PRINT_IN_APP = false;
+$('printBtn').hidden = NATIVE && !PRINT_IN_APP;
 $('pairGo').onclick = async () => { if (await pairWith($('pairLink').value.trim())) { $('pairLink').value = ''; pr.presets = null; syncPrint(); } };
 $('prUnpair').onclick = async () => {
   try { await bridgeCall('/api/device', { method: 'DELETE' }); } catch (e) { /* forget it here anyway */ }

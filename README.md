@@ -7,6 +7,7 @@ Opens real `.SLDPRT` / `.SLDASM` files directly on the phone. No SOLIDWORKS, no 
 - `proof/` — the original Python decoders and renders that proved the format (2026-12-04).
 - `app/vendor/` — pinned copies of three.js 0.170.0, fflate 0.8.2 and fzstd 0.1.1 (MIT, licences alongside) so the app starts offline. occt-import-js (STEP/IGES, LGPL) still loads from jsDelivr on demand.
 - `ios/` — the App Store app: a Capacitor 9 shell (Swift Package Manager, no CocoaPods) that shows the web app. See "iPhone app" below.
+- `store/` — App Store drafts (not published): `checklist.md` (the owner's Apple-account steps), `listing.md`, `privacy-policy.md`, `review-notes.md`.
 
 ## iPhone app (App Store build, 2026-12-05)
 - Capacitor shell, bundle id `io.github.galaga2001.facet`, display name Facet, iOS 16+, iPhone + iPad. `capacitor.config.json` → `webDir: www`, made by `tools/build_web.sh www` (the same wrap the Pages build uses).
@@ -14,6 +15,7 @@ Opens real `.SLDPRT` / `.SLDASM` files directly on the phone. No SOLIDWORKS, no 
 - `node_modules/` is never installed on Google Drive (thousands of files): to change Capacitor packages or regenerate `ios/`, work in a temp folder (portable Node is fine), then copy back `package.json`, `package-lock.json` and `ios/` (minus `App/App/public`, `capacitor.config.json`, `config.xml`).
 - In the app (`NATIVE` in `app.js`): no service worker; saving files writes to the app cache and opens the iOS share sheet via `Capacitor.nativePromise('Filesystem'|'Share', …)` (WKWebView ignores `<a download>`). The page origin is `capacitor://localhost` (allowed in `bridge/bridge_server.py` ORIGINS).
 - "Open in Facet" (Files, Mail, share sheet): `Info.plist` declares document types (rank Alternate, so Facet is offered but never the default) for SLDPRT/SLDASM, f3d/f3z, STEP, IGES, BREP, STL, OBJ, 3MF and zip, with imported UTIs; `LSSupportsOpeningDocumentsInPlace` = false so iOS copies the file into Documents/Inbox. The App plugin's `appUrlOpen` (held until JS listens, so cold starts work) → `openHandedFile` fetches it via `Capacitor.convertFileSrc`, opens it and deletes the Inbox copy. `open()` keeps only the newest request (`openSeq`), so the start-up sample can't replace a handed-over file. CI hands the simulator a small STL with `simctl openurl` (`3-open-in.png`).
+- App Store build differences: Print is hidden (`PRINT_IN_APP = false` in `app.js`; it needs the home-PC bridge, which App Review can't use); fonts are bundled (`app/vendor/fonts`, IBM Plex, OFL) so the app makes no requests at start-up ("Data Not Collected").
 - Template fixes kept in `ios/App/App/Info.plist`: `UIRequiredDeviceCapabilities` = arm64 (template said armv7), `ITSAppUsesNonExemptEncryption` = false (HTTPS only). Icon = `AppIcon-512@2x.png` (1024 px redraw of the web icon); splash = plain #e9edf1.
 
 ## Live site

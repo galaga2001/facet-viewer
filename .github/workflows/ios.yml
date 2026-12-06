@@ -114,6 +114,25 @@ jobs:
           else
             echo "::warning::The handed-over STL didn't open (simctl may not route files); check 3-open-in.png."
           fi
+      - name: Run it on an iPad simulator (13-inch screenshots for the App Store)
+        continue-on-error: true
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          c = [x for k, v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPad Pro") and "13" in x["name"]]
+          c = c or [x for k, v in d.items() if "iOS" in k for x in v if x["name"].startswith("iPad")]
+          print(sorted(c, key=lambda x: x["name"])[-1]["udid"])')
+          xcrun simctl list devices | grep "$UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b > /dev/null
+          xcrun simctl ui "$UDID" appearance light
+          APP=$(ls -d build/sim/Build/Products/Debug-iphonesimulator/*.app | head -n 1)
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" "$BUNDLE_ID"
+          sleep 30
+          xcrun simctl io "$UDID" screenshot out/4-ipad.png
+          xcrun simctl shutdown "$UDID"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
