@@ -1,6 +1,6 @@
 # App Store listing — draft (2026-12-05)
 
-Nothing here is published. Fill these into App Store Connect when the app record exists.
+Not on the website (but the repo is public, so it's readable on GitHub). Fill these into App Store Connect when the app record exists.
 
 ## Name
 App Store names must be unique and "Facet" alone is taken (Facet Labs' jewellery app, Facet Inc.'s video chat).

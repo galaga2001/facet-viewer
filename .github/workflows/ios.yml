@@ -80,7 +80,8 @@ jobs:
           APP=$(ls -d build/sim/Build/Products/Debug-iphonesimulator/*.app | head -n 1)
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch --console-pty "$UDID" "$BUNDLE_ID" > out/console.log 2>&1 &
-          sleep 30
+          for i in $(seq 1 60); do grep -q "Facet v" out/console.log && break; sleep 2; done
+          sleep 15
           xcrun simctl io "$UDID" screenshot out/1-light.png
           xcrun simctl ui "$UDID" appearance dark
           sleep 6
@@ -129,9 +130,12 @@ jobs:
           xcrun simctl ui "$UDID" appearance light
           APP=$(ls -d build/sim/Build/Products/Debug-iphonesimulator/*.app | head -n 1)
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch "$UDID" "$BUNDLE_ID"
-          sleep 30
+          xcrun simctl launch --console-pty "$UDID" "$BUNDLE_ID" > out/console-ipad.log 2>&1 &
+          # a freshly booted iPad can take a while: wait for the app's start-up line, then for the sample to render
+          for i in $(seq 1 60); do grep -q "Facet v" out/console-ipad.log && break; sleep 2; done
+          sleep 15
           xcrun simctl io "$UDID" screenshot out/4-ipad.png
+          kill %1 2>/dev/null || true
           xcrun simctl shutdown "$UDID"
       - uses: actions/upload-artifact@v4
         if: always()
