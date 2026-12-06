@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v26'; // keep in step with APP_VERSION in app.js
+const VERSION = 'facet-v27'; // keep in step with APP_VERSION in app.js
 const SHELL = [
   './',
   'index.html',
@@ -22,6 +22,12 @@ const SHELL = [
   'vendor/three/addons/environments/RoomEnvironment.js',
   'vendor/fflate.js',
   'vendor/fzstd.mjs',
+  'vendor/fonts/fonts.css',
+  'vendor/fonts/IBMPlexMono-400.woff2',
+  'vendor/fonts/IBMPlexMono-500.woff2',
+  'vendor/fonts/IBMPlexSans-var.woff2',
+  'vendor/fonts/IBMPlexSansCondensed-500.woff2',
+  'vendor/fonts/IBMPlexSansCondensed-600.woff2',
 ];
 
 self.addEventListener('install', (e) => {
