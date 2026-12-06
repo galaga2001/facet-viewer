@@ -385,7 +385,7 @@ function cadItems(res, fileName, src) {
 }
 
 // ---------- model building ----------
-const KIND_WORD = { stl: 'STL', obj: 'OBJ', '3mf': '3MF', step: 'STEP', stp: 'STEP', iges: 'IGES', igs: 'IGES', brep: 'BREP', brp: 'BREP' };
+const KIND_WORD = { stl: 'STL', obj: 'OBJ', '3mf': '3MF', step: 'STEP', stp: 'STEP', iges: 'IGES', igs: 'IGES', brep: 'BREP', brp: 'BREP', f3d: 'Fusion', f3z: 'Fusion' };
 
 export async function buildOtherModel(entries, progress = () => {}) {
   const notes = [];
@@ -398,7 +398,34 @@ export async function buildOtherModel(entries, progress = () => {}) {
     await tick();
     try {
       if (FUSION_EXT.test(name)) {
-        notes.push(`${name} is a Fusion 360 design file, which can't be opened directly yet. In Fusion, choose File > Export > STEP, then open the .step file here.`);
+        const { readF3D, readZip } = await import('./f3d.js');
+        // .f3z is a zip of .f3d designs (a design plus the ones it references)
+        let designs = [{ name, bytes: e.bytes }];
+        if (x === 'f3z') {
+          const z = readZip(e.bytes);
+          designs = [];
+          for (const en of z.entries) if (/\.f3d$/i.test(en.name)) designs.push({ name: baseName(en.name), bytes: await z.read(en) });
+        }
+        const items = [];
+        let preview = null, comps = 0, lost = 0;
+        for (const d of designs) {
+          const r = await readF3D(d.bytes, (t) => progress(`${name}: ${t}`));
+          preview = preview || r.preview;
+          comps += r.breps;
+          lost += r.faults + Object.values(r.skipped).reduce((a, b) => a + b, 0);
+          const many = r.bodies.length > 1 || designs.length > 1;
+          for (const [i, b] of r.bodies.entries()) {
+            progress(`Building ${name} (${i + 1}/${r.bodies.length})`);
+            await tick();
+            const label = many ? `${designs.length > 1 ? stem(d.name) + ' ' : ''}${b.name}` : stem(d.name);
+            const mesh = finishMesh(b.P, b.N, new Uint32Array(b.I), b.faces, 1, false);
+            items.push(meshItem(label, name, mesh, null, 'Fusion design', `${name}:${d.name}:${i}`));
+          }
+        }
+        if (!items.length) throw new Error('no solids');
+        if (comps > 1) notes.push('Fusion component positions aren\'t read yet, so parts of a multi-component design may sit apart from where they belong.');
+        if (lost) notes.push(`${lost} face${lost === 1 ? '' : 's'} in ${name} couldn't be drawn and ${lost === 1 ? 'is' : 'are'} missing.`);
+        files.push({ name, fmt, items, preview });
         continue;
       }
       if (x === 'stl') {
@@ -476,13 +503,13 @@ export async function buildOtherModel(entries, progress = () => {}) {
   const isAsm = drawn.length > 1 && one && CAD_EXT.test(one.name);
   return {
     kind: isAsm ? 'assembly' : drawn.length > 1 ? 'parts' : 'part',
-    kindLabel: one ? `${one.fmt} ${isAsm ? 'assembly' : drawn.length > 1 ? 'file' : MESH_EXT.test(one.name) ? 'mesh' : 'part'}` : null,
+    kindLabel: one ? (FUSION_EXT.test(one.name) ? 'Fusion design' : `${one.fmt} ${isAsm ? 'assembly' : drawn.length > 1 ? 'file' : MESH_EXT.test(one.name) ? 'mesh' : 'part'}`) : null,
     title: one ? stem(one.name) : `${files.length} files`,
     fileName: files[0].name,
     items,
     notes: notes.concat(files.some((f) => /^(STL|OBJ)$/.test(f.fmt)) ? ['Mesh files carry no units, so sizes are read as millimetres.'] : []),
     props: [],
-    preview: null,
+    preview: one?.preview || null,
     stats: { instances: drawn.length, unique: qty.size, fromFiles: 0 },
   };
 }

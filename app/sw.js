@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v23'; // keep in step with APP_VERSION in app.js
+const VERSION = 'facet-v24'; // keep in step with APP_VERSION in app.js
 const SHELL = [
   './',
   'index.html',
@@ -9,6 +9,7 @@ const SHELL = [
   'export.js',
   'plate.js',
   'formats.js',
+  'f3d.js',
   'manifest.webmanifest',
   'apple-touch-icon.png',
   'icons/icon-192.png',
@@ -21,6 +22,7 @@ const CDN = [
   'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/environments/RoomEnvironment.js',
   'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/controls/TransformControls.js',
   'https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js',
+  'https://cdn.jsdelivr.net/npm/fzstd@0.1.1/esm/index.mjs',
 ];
 
 self.addEventListener('install', (e) => {

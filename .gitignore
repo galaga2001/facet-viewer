@@ -3,3 +3,4 @@ desktop.ini
 ~$*
 *.tmp
 __pycache__/
+app/_test/
