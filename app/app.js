@@ -82,7 +82,9 @@ async function entriesFromFiles(fileList) {
   return out;
 }
 
+let openSeq = 0; // the newest open wins (e.g. a file handed over by the Files app while the sample still loads)
 async function open(entries, { save = true, sample = false } = {}) {
+  const seq = ++openSeq;
   busy('Reading files');
   let m;
   try {
@@ -97,10 +99,12 @@ async function open(entries, { save = true, sample = false } = {}) {
     }
   } catch (err) {
     console.error(err);
+    if (seq !== openSeq) return;
     busy(null);
     toast('Something went wrong reading those files. Try opening them again.');
     return;
   }
+  if (seq !== openSeq) return; // something newer was opened meanwhile
   busy(null);
   if (!m.items.length) {
     toast(m.notes[0] || 'Nothing to show in those files.');
@@ -1228,6 +1232,31 @@ window.addEventListener('drop', async (e) => {
   const files = [...(e.dataTransfer?.files || [])];
   if (files.length) open(await entriesFromFiles(files));
 });
+// App Store app: "Open in Facet" from Files, Mail, the share sheet… iOS copies the file into the app's
+// Documents/Inbox and the App plugin reports its file:// URL (held until we listen, so a cold start works too).
+if (NATIVE) {
+  window.Capacitor.addListener('App', 'appUrlOpen', (e) => {
+    if (/^file:/i.test(e?.url || '')) openHandedFile(e.url);
+  });
+}
+async function openHandedFile(url) {
+  const cap = window.Capacitor;
+  const name = decodeURIComponent(url.split('/').pop() || 'file');
+  closeSheets();
+  busy(`Opening ${name}`);
+  try {
+    const res = await fetch(cap.convertFileSrc(url));
+    if (!res.ok) throw new Error(`read ${res.status}`);
+    const file = new File([await res.blob()], name);
+    await open(await entriesFromFiles([file]));
+    console.info(`Facet opened handed file ${name}`);
+  } catch (err) {
+    console.error(err);
+    busy(null);
+    toast(`Couldn't open ${name}. Try the Open button instead.`);
+  }
+  cap.nativePromise('Filesystem', 'deleteFile', { path: url }).catch(() => {}); // the Inbox copy isn't needed any more
+}
 
 // ---------- recent files (this device only) ----------
 const DB_NAME = 'facet-recent';
@@ -1426,4 +1455,4 @@ if (topLevel && 'serviceWorker' in navigator && location.protocol === 'https:') 
 }
 $('updateToast').onclick = () => location.reload();
 $('appVersion').textContent = APP_VERSION;
-if (NATIVE) console.info(`Facet ${APP_VERSION} native ${window.Capacitor.getPlatform()} plugins=${['Filesystem', 'Share'].filter((p) => window.Capacitor.isPluginAvailable(p)).join(',')}`);
+if (NATIVE) console.info(`Facet ${APP_VERSION} native ${window.Capacitor.getPlatform()} plugins=${['App', 'Filesystem', 'Share'].filter((p) => window.Capacitor.isPluginAvailable(p)).join(',')}`);

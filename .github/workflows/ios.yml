@@ -85,13 +85,34 @@ jobs:
           xcrun simctl ui "$UDID" appearance dark
           sleep 6
           xcrun simctl io "$UDID" screenshot out/2-dark.png
+          xcrun simctl ui "$UDID" appearance light
+          # "Open in Facet": hand the app a small STL (a 20 mm wedge) the way the Files app would
+          python3 - <<'PY'
+          import struct
+          v = [(0,0,0),(20,0,0),(0,20,0),(0,0,10)]
+          f = [(0,2,1),(0,1,3),(0,3,2),(1,2,3)]
+          with open('out/wedge.stl', 'wb') as o:
+              o.write(b'facet ci wedge'.ljust(80, b' ') + struct.pack('<I', len(f)))
+              for a, b, c in f:
+                  o.write(struct.pack('<3f', 0, 0, 0))
+                  for i in (a, b, c): o.write(struct.pack('<3f', *v[i]))
+                  o.write(b'\0\0')
+          PY
+          xcrun simctl openurl "$UDID" "file://$PWD/out/wedge.stl" || echo "::warning::simctl couldn't hand over the file"
+          sleep 12
+          xcrun simctl io "$UDID" screenshot out/3-open-in.png
           kill %1 2>/dev/null || true
           echo "---- app console ----"
           tail -n 60 out/console.log
-          if grep -q "Facet v.* native ios plugins=Filesystem,Share" out/console.log; then
-            echo "The web app started inside the native shell with both plugins."
+          if grep -q "Facet v.* native ios plugins=App,Filesystem,Share" out/console.log; then
+            echo "The web app started inside the native shell with its plugins."
           else
             echo "::warning::Didn't see the app's start-up line in the console log; check the screenshots."
+          fi
+          if grep -q "Facet opened handed file wedge.stl" out/console.log; then
+            echo "Open in Facet works."
+          else
+            echo "::warning::The handed-over STL didn't open (simctl may not route files); check 3-open-in.png."
           fi
       - uses: actions/upload-artifact@v4
         if: always()
