@@ -625,8 +625,18 @@
       </div>
     </div>
     <div class="tp-body" data-pane="measure">
+      <div class="tp-row">
+        <span class="tp-label">Units</span>
+        <div class="seg" role="group" aria-label="Units">
+          <button type="button" class="seg-btn" data-unit="mm" aria-pressed="true">mm</button>
+          <button type="button" class="seg-btn" data-unit="cm" aria-pressed="false">cm</button>
+          <button type="button" class="seg-btn" data-unit="m" aria-pressed="false">m</button>
+          <button type="button" class="seg-btn" data-unit="in" aria-pressed="false">in</button>
+          <button type="button" class="seg-btn" data-unit="ft" aria-pressed="false">ft</button>
+        </div>
+      </div>
       <div id="mResult" class="m-result"></div>
-      <p class="tp-foot">Read from the stored mesh: points snapped to a corner, flat faces and holes are exact.</p>
+      <p class="tp-foot">Read from the stored mesh: points snapped to a corner, flat faces and holes are exact. The units also apply to part sizes, the section depth and the grid.</p>
     </div>
     <div class="tp-body" data-pane="section">
       <div class="tp-row">
@@ -656,7 +666,7 @@
         <div class="seg" role="group" aria-label="Snap" id="snapSeg">
           <button type="button" class="seg-btn" data-snap="0" aria-pressed="true">Free</button>
           <button type="button" class="seg-btn" data-snap="1" aria-pressed="false">1 mm</button>
-          <button type="button" class="seg-btn" data-snap="10" aria-pressed="false">10 mm</button>
+          <button type="button" class="seg-btn" data-snap="2" aria-pressed="false">10 mm</button>
         </div>
         <span class="tp-foot" id="rotNote" hidden>Turns in 15° steps</span>
       </div>

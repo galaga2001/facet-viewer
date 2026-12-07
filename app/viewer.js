@@ -234,12 +234,21 @@ export class Viewer {
 
   _shadowDirty() { this.renderer.shadowMap.needsUpdate = true; this.requestRender(); }
 
+  setGridBase(base) {
+    if (this.gridBase === base) return;
+    this.gridBase = base;
+    this.gridSpacing = null;
+    this._updateGrid();
+    this.requestRender();
+  }
+
   _updateGrid() {
     if (!this.grid.visible) return;
     const dist = this.camera.position.distanceTo(this.controls.target);
     const perPx = (2 * dist * Math.tan((this.camera.fov * Math.PI) / 360)) / (this.el.clientHeight || 1);
-    const s = Math.pow(10, Math.ceil(Math.log10(perPx * 9))); // minor squares at least ~9 px
-    if (s !== this.gridSpacing) {
+    const base = this.gridBase || 1; // 1 m (metric) or 0.0254 m (inch grid)
+    const s = base * Math.pow(10, Math.ceil(Math.log10((perPx * 9) / base))); // minor squares at least ~9 px
+    if (s > 0 && Number.isFinite(s) && s !== this.gridSpacing) {
       this.gridSpacing = s;
       this.gridUniforms.uSpacing.value = s;
       if (this.onGrid) this.onGrid(s);

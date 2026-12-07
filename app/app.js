@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v27'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v28'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 // inside the App Store app (Capacitor shell, ios/): native share sheet for saving, no service worker
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -59,13 +59,31 @@ function busy(text) {
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const prop = (it, name) => (it.props || []).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1] || '';
 const partNoOf = (it) => prop(it, 'PartNo') || prop(it, 'Part Number') || prop(it, 'PartNumber');
-const mm = (m) => {
-  const v = m * 1000;
-  return v >= 100 ? v.toFixed(1) : v >= 10 ? v.toFixed(2) : v.toFixed(3);
+// length units for everything the app shows (measure, sizes, section depth, grid, move snap), remembered on this device.
+// f: units per metre; d: decimals below t[0], below t[1], above (measurements; sizes show one fewer)
+const UNITS = {
+  mm: { f: 1000, d: [3, 2, 1], t: [100, 1000] },
+  cm: { f: 100, d: [3, 2, 1], t: [10, 100] },
+  m: { f: 1, d: [4, 3, 2], t: [1, 10] },
+  in: { f: 1 / 0.0254, d: [4, 3, 2], t: [10, 100] },
+  ft: { f: 1 / 0.3048, d: [4, 3, 2], t: [1, 10] },
 };
-const mmLen = (m) => {
-  const v = Math.abs(m) * 1000;
-  return `${v.toFixed(v >= 1000 ? 1 : v >= 100 ? 2 : 3)} mm`;
+let unit = 'mm';
+try { const u = localStorage.getItem('facet.units'); if (UNITS[u]) unit = u; } catch (e) { /* storage blocked */ }
+const imperial = () => unit === 'in' || unit === 'ft';
+const places = (a, less = 0) => {
+  const u = UNITS[unit];
+  return Math.max(0, (a >= u.t[1] ? u.d[2] : a >= u.t[0] ? u.d[1] : u.d[0]) - less);
+};
+// a size or position, signed, without the unit (e.g. "25.40")
+const num = (m) => {
+  const v = m * UNITS[unit].f;
+  return v.toFixed(places(Math.abs(v), 1));
+};
+// a measured length, always positive, with the unit (e.g. "25.400 mm", "1.0000 in")
+const len = (m) => {
+  const v = Math.abs(m) * UNITS[unit].f;
+  return `${v.toFixed(places(v))} ${unit}`;
 };
 
 // ---------- open ----------
@@ -214,8 +232,12 @@ for (const b of document.querySelectorAll('[data-look]')) b.onclick = () => setL
 $('planesOn').onclick = () => setPlanes(true);
 $('planesOff').onclick = () => setPlanes(false);
 const fmtGrid = (s) => {
+  if (imperial()) {
+    const v = +(s / 0.0254).toPrecision(1);
+    return v >= 12 && unit === 'ft' ? `${+(v / 12).toPrecision(3)} ft` : `${v} in`;
+  }
   const v = +(s * 1000).toPrecision(1);
-  return v >= 1000 ? `${v / 1000} m` : `${v} mm`;
+  return v >= 1000 ? `${v / 1000} m` : v >= 10 && unit === 'cm' ? `${v / 10} cm` : `${v} mm`;
 };
 viewer.onGrid = (s) => { $('gridLabel').textContent = `Grid ${fmtGrid(s)}`; };
 setLook(pref('facet.look', 'grid'));
@@ -257,7 +279,7 @@ function renderInfo() {
   if (!it || (tool === 'move' && layout === 'phone')) { card.hidden = true; updateViewShift(); return; }
   $('openPartBtn').hidden = model.kind !== 'assembly';
   const v = viewer.items.get(it.id);
-  const size = [0, 1, 2].map((a) => mm(it.mesh.max[a] - it.mesh.min[a]));
+  const size = [0, 1, 2].map((a) => num(it.mesh.max[a] - it.mesh.min[a]));
   const partNo = partNoOf(it);
   const desc = prop(it, 'Description');
   const shown = new Set(['partno', 'part number', 'partnumber', 'description']);
@@ -265,13 +287,13 @@ function renderInfo() {
   const rows = [];
   if (partNo) rows.push(['Part no.', partNo]);
   if (it.material) rows.push(['SW material', it.material.name]);
-  rows.push(['Size', `${size[0]} × ${size[1]} × ${size[2]} mm`]);
+  rows.push(['Size', `${size[0]} × ${size[1]} × ${size[2]} ${unit}`]);
   if (model.kind === 'assembly') rows.push(['Qty here', String(it.qty || 1)]);
   for (const [k, val] of extra) rows.push([k, val]);
   if (it.swColor) rows.push(['Color', it.swColor.toUpperCase()]);
   rows.push(['Triangles', it.mesh.triangles.toLocaleString()]);
   rows.push(['Shape from', it.source]);
-  $('infoSummary').textContent = partNo ? `${partNo} · ${size.join(' × ')} mm` : `${size.join(' × ')} mm`;
+  $('infoSummary').textContent = partNo ? `${partNo} · ${size.join(' × ')} ${unit}` : `${size.join(' × ')} ${unit}`;
   $('infoKind').textContent = model.kind === 'assembly' ? (selectedIds.length > 1 ? `Component × ${selectedIds.length}` : 'Component') : 'Part';
   $('infoTitle').textContent = selectedIds.length > 1 ? it.partName : it.label;
   $('infoDesc').textContent = desc;
@@ -640,10 +662,32 @@ for (const b of document.querySelectorAll('[data-mscope]')) b.onclick = () => {
   startMoveTool();
 };
 for (const b of document.querySelectorAll('[data-move]')) b.onclick = () => { moveMode = b.dataset.move; viewer.setMoveMode(moveMode); syncMoveUI(); };
-for (const b of document.querySelectorAll('[data-snap]')) b.onclick = () => {
-  viewer.setMoveSnap(Number(b.dataset.snap) / 1000);
-  for (const x of document.querySelectorAll('[data-snap]')) x.setAttribute('aria-pressed', String(x === b));
-};
+// move snap steps follow the units: 1 / 10 mm, or 0.1 / 1 in
+const SNAPS = { metric: [[0.001, '1 mm'], [0.01, '10 mm']], imperial: [[0.00254, '0.1 in'], [0.0254, '1 in']] };
+let snapIdx = 0; // 0 = free, 1 = fine, 2 = coarse
+function syncSnap() {
+  const steps = SNAPS[imperial() ? 'imperial' : 'metric'];
+  viewer.setMoveSnap(snapIdx ? steps[snapIdx - 1][0] : 0);
+  for (const x of document.querySelectorAll('[data-snap]')) {
+    const i = Number(x.dataset.snap);
+    if (i) x.textContent = steps[i - 1][1];
+    x.setAttribute('aria-pressed', String(i === snapIdx));
+  }
+}
+for (const b of document.querySelectorAll('[data-snap]')) b.onclick = () => { snapIdx = Number(b.dataset.snap); syncSnap(); };
+
+function setUnit(u) {
+  if (!UNITS[u]) return;
+  unit = u;
+  savePref('facet.units', u);
+  for (const b of document.querySelectorAll('[data-unit]')) b.setAttribute('aria-pressed', String(b.dataset.unit === u));
+  viewer.setGridBase(imperial() ? 0.0254 : 1);
+  syncSnap();
+  if (selected) renderInfo();
+  if (tool === 'measure') renderMeasure();
+  if (tool === 'section') applySection();
+}
+for (const b of document.querySelectorAll('[data-unit]')) b.onclick = () => setUnit(b.dataset.unit);
 $('moveReset').onclick = () => { viewer.resetMoves(moveTargets()); syncMoveUI(); };
 $('moveResetAll').onclick = () => { viewer.resetMoves(); syncMoveUI(); };
 
@@ -1108,7 +1152,7 @@ function applySection() {
   const ax = { x: 0, y: 1, z: 2 }[sec.axis];
   const b = viewer.box(null, true);
   const lo = b.min.getComponent(ax), hi = b.max.getComponent(ax);
-  $('secVal').textContent = `${'XYZ'[ax]} ${mm(lo + (hi - lo) * sec.t)} mm`;
+  $('secVal').textContent = `${'XYZ'[ax]} ${num(lo + (hi - lo) * sec.t)} ${unit}`;
   for (const btn of document.querySelectorAll('[data-axis]')) btn.setAttribute('aria-pressed', String(btn.dataset.axis === sec.axis));
   $('secFlip').setAttribute('aria-pressed', String(sec.flip));
 }
@@ -1151,7 +1195,7 @@ function measureTap(x, y) {
 }
 function describe(s) {
   if (s.type === 'plane') return 'Flat face';
-  if (s.type === 'cylinder') return s.full ? `${s.hole ? 'Hole' : 'Round'} Ø ${mmLen(s.radius * 2)}` : `Round face R ${mmLen(s.radius)}`;
+  if (s.type === 'cylinder') return s.full ? `${s.hole ? 'Hole' : 'Round'} Ø ${len(s.radius * 2)}` : `Round face R ${len(s.radius)}`;
   if (s.type === 'curved') return 'Curved face';
   return 'Point';
 }
@@ -1159,17 +1203,17 @@ function relations(A, B) {
   const out = [];
   if (A.type === 'plane' && B.type === 'plane') {
     const c = Math.abs(A.normal.dot(B.normal));
-    if (c > 0.99995) out.push(['Between faces', mmLen(B.point.clone().sub(A.point).dot(A.normal))]);
+    if (c > 0.99995) out.push(['Between faces', len(B.point.clone().sub(A.point).dot(A.normal))]);
     else out.push(['Angle between faces', `${((Math.acos(Math.min(1, c)) * 180) / Math.PI).toFixed(2)}°`]);
   }
   if (A.type === 'cylinder' && B.type === 'cylinder' && Math.abs(A.axis.dot(B.axis)) > 0.9999) {
     const w = B.center.clone().sub(A.center);
     w.sub(A.axis.clone().multiplyScalar(w.dot(A.axis)));
-    out.push(['Center to center', mmLen(w.length())]);
+    out.push(['Center to center', len(w.length())]);
   }
   const cyl = A.type === 'cylinder' ? A : B.type === 'cylinder' ? B : null;
   const pl = A.type === 'plane' ? A : B.type === 'plane' ? B : null;
-  if (cyl && pl && Math.abs(cyl.axis.dot(pl.normal)) < 1e-3) out.push(['Center to face', mmLen(cyl.center.clone().sub(pl.point).dot(pl.normal))]);
+  if (cyl && pl && Math.abs(cyl.axis.dot(pl.normal)) < 1e-3) out.push(['Center to face', len(cyl.center.clone().sub(pl.point).dot(pl.normal))]);
   return out;
 }
 let labelAt = null;
@@ -1182,7 +1226,7 @@ function renderMeasure() {
   } else if (measure.length === 1) {
     const a = measure[0];
     const s = a.shape;
-    const big = s.type === 'cylinder' ? (s.full ? `Ø ${mmLen(s.radius * 2)}` : `R ${mmLen(s.radius)}`) : '';
+    const big = s.type === 'cylinder' ? (s.full ? `Ø ${len(s.radius * 2)}` : `R ${len(s.radius)}`) : '';
     el.innerHTML = `<div class="m-pick"><b>A</b><span>${esc(describe(s))}${a.snapped ? ' · corner' : ''}</span></div>
       ${big ? `<div class="m-big">${big}</div>` : ''}
       <div class="m-hint">Tap a second spot to measure between them.</div>`;
@@ -1191,10 +1235,10 @@ function renderMeasure() {
     const [a, b] = measure;
     const d = b.point.clone().sub(a.point);
     const rel = relations(a.shape, b.shape);
-    const main = rel[0] || ['Distance', mmLen(d.length())];
+    const main = rel[0] || ['Distance', len(d.length())];
     const rows = [...rel.slice(1)];
-    if (rel.length) rows.push(['Point to point', mmLen(d.length())]);
-    rows.push(['ΔX', mmLen(d.x)], ['ΔY', mmLen(d.y)], ['ΔZ', mmLen(d.z)]);
+    if (rel.length) rows.push(['Point to point', len(d.length())]);
+    rows.push(['ΔX', len(d.x)], ['ΔY', len(d.y)], ['ΔZ', len(d.z)]);
     el.innerHTML = `<div class="m-pick"><b>${esc(main[0])}</b></div>
       <div class="m-big">${esc(main[1])}</div>
       <dl class="m-rows">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
@@ -1458,4 +1502,5 @@ if (topLevel && 'serviceWorker' in navigator && location.protocol === 'https:') 
 }
 $('updateToast').onclick = () => location.reload();
 $('appVersion').textContent = APP_VERSION;
+setUnit(unit);
 if (NATIVE) console.info(`Facet ${APP_VERSION} native ${window.Capacitor.getPlatform()} plugins=${['App', 'Filesystem', 'Share'].filter((p) => window.Capacitor.isPluginAvailable(p)).join(',')}`);
