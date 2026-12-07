@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v28'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v29'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 // inside the App Store app (Capacitor shell, ios/): native share sheet for saving, no service worker
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -27,6 +27,17 @@ const viewer = new Viewer($('stage'), {
   },
 });
 window.facetViewer = viewer; // handy for debugging from the browser console
+// iOS sends a click ~0-300 ms after a tap lifts, aimed at whatever is under the finger by then. A tap on the
+// model opens the part card, so that late click could land on Isolate/Hide/... in the card. Swallow it.
+document.addEventListener('click', (e) => {
+  const t = viewer.lastTapAt;
+  if (!t || e.target === viewer.renderer.domElement) return;
+  if (performance.now() - t.t < 600 && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 40) {
+    e.preventDefault();
+    e.stopPropagation();
+    viewer.lastTapAt = null;
+  }
+}, true);
 const syncEdges = () => {
   viewer.setEdgeColor(cssVar('--edge', '#1b242d'));
   viewer.setGridColor(cssVar('--grid-line', '#3b4a5a'));

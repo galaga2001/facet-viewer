@@ -892,6 +892,7 @@ export class Viewer {
       const now = performance.now();
       const dbl = lastTap && now - lastTap.t < 330 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 30;
       lastTap = dbl ? null : { t: now, x: e.clientX, y: e.clientY };
+      this.lastTapAt = { t: now, x: e.clientX, y: e.clientY }; // the app swallows the click iOS sends after this
       this.onTap(id, dbl, e.clientX, e.clientY);
     };
     el.addEventListener('pointerup', up);
