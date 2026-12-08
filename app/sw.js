@@ -1,5 +1,8 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v29'; // keep in step with APP_VERSION in app.js
+const VERSION = 'facet-v30'; // keep in step with APP_VERSION in app.js
+// pinned CDN files (the 7.6 MB STEP/IGES reader) get their own cache that survives app updates,
+// so phones don't download them again after every version
+const CDN = 'facet-cdn';
 const SHELL = [
   './',
   'index.html',
@@ -41,7 +44,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== VERSION && k !== CDN).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -53,8 +56,7 @@ self.addEventListener('fetch', (e) => {
   // pinned CDN libraries never change: cache first
   if (url.hostname === 'cdn.jsdelivr.net') {
     e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
-      const copy = res.clone();
-      caches.open(VERSION).then((c) => c.put(req, copy));
+      if (res.ok) { const copy = res.clone(); caches.open(CDN).then((c) => c.put(req, copy)); }
       return res;
     })));
     return;
