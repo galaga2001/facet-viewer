@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v31'; // keep in step with APP_VERSION in app.js
+const VERSION = 'facet-v32'; // keep in step with APP_VERSION in app.js
 // pinned CDN files (the 7.6 MB STEP/IGES reader) get their own cache that survives app updates,
 // so phones don't download them again after every version
 const CDN = 'facet-cdn';
@@ -36,7 +36,8 @@ const SHELL = [
 self.addEventListener('install', (e) => {
   e.waitUntil(
     caches.open(VERSION)
-      .then((c) => c.addAll(SHELL))
+      // straight from the server, never the browser's HTTP cache, so a new version can't mix in old files
+      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -62,13 +63,14 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (url.origin !== self.location.origin) return;
-  // own files: network first so updates show up, cache when offline
+  // own files: cache first. This version's files were all saved at install, so the app starts and opens
+  // files without waiting on the network (a weak signal used to stall every launch). Updates still arrive:
+  // the browser checks sw.js itself, a new VERSION installs fresh copies, and the app offers a reload.
+  const nav = req.mode === 'navigate' && /\/(index\.html)?$/.test(url.pathname);
   e.respondWith(
-    fetch(req)
-      .then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
-        return res;
-      })
-      .catch(() => caches.match(req).then((hit) => hit || caches.match('index.html'))),
+    caches.open(VERSION).then((c) => c.match(nav ? 'index.html' : req, { ignoreSearch: nav }).then((hit) => hit || fetch(req).then((res) => {
+      if (res.ok && !nav) c.put(req, res.clone());
+      return res;
+    }).catch(() => c.match('index.html')))),
   );
 });
