@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v32'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v33'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 // inside the App Store app (Capacitor shell, ios/): native share sheet for saving, no service worker
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -1340,14 +1340,18 @@ async function store(mode, fn) {
 async function saveRecent(entries, m) {
   const total = entries.reduce((s, e) => s + e.bytes.length, 0);
   if (total > 250 * 1024 * 1024) return;
-  const id = entries.map((e) => `${e.name}:${e.bytes.length}`).sort().join('|');
+  // one entry per file (or set of files): opening a newer copy replaces the older one instead of sitting beside it
+  const namesKey = (names) => names.map((n) => n.toLowerCase()).sort().join('|');
+  const id = namesKey(entries.map((e) => e.name));
+  const now = Date.now();
   const rec = {
-    id, title: m.title, kind: m.kind, date: Date.now(),
+    id, title: m.title, kind: m.kind, date: now, saved: now,
     meta: m.kind === 'assembly' ? `${m.stats.instances} components` : `${m.items.length} part${m.items.length > 1 ? 's' : ''}`,
     thumb: m.preview ? new Blob([m.preview], { type: 'image/png' }) : null,
     files: entries.map((e) => ({ name: e.name, blob: new Blob([e.bytes]) })),
   };
-  await store('readwrite', (s) => s.put(rec));
+  const stale = (await store('readonly', (s) => s.getAll())).filter((r) => r.id !== id && namesKey(r.files.map((f) => f.name)) === id);
+  await store('readwrite', (s) => { stale.forEach((r) => s.delete(r.id)); s.put(rec); });
   const all = await store('readonly', (s) => s.getAll());
   const old = all.sort((a, b) => b.date - a.date).slice(12);
   if (old.length) await store('readwrite', (s) => old.forEach((o) => s.delete(o.id)));
@@ -1364,7 +1368,7 @@ async function renderLibrary() {
     if (r.thumb) { const u = URL.createObjectURL(r.thumb); thumbUrls.push(u); img = `<img src="${u}" alt="">`; }
     return `<li><button class="lib-item" type="button" data-id="${sample ? '__sample' : esc(r.id)}">
       <span class="thumb">${img}</span>
-      <span class="lib-text"><span class="lib-name">${esc(r.title)}</span><span class="lib-meta">${esc(r.meta)} · ${sample ? 'Sample' : fmt.format(r.date)}</span></span>
+      <span class="lib-text"><span class="lib-name">${esc(r.title)}</span><span class="lib-meta">${esc(r.meta)} · ${sample ? 'Sample' : `copy from ${fmt.format(r.saved || r.date)}`}</span></span>
     </button></li>`;
   };
   $('libList').innerHTML = recs.map((r) => card(r, false)).join('') + card({ title: 'TR-A-000_Tricorder', meta: '46 components', thumb: sampleThumb }, true);
@@ -1379,6 +1383,7 @@ $('libList').addEventListener('click', async (e) => {
   if (!rec) return;
   const entries = await Promise.all(rec.files.map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.blob.arrayBuffer()) })));
   open(entries, { save: false });
+  rec.saved = rec.saved || rec.date; // older entries: the copy dates from their last open
   rec.date = Date.now();
   store('readwrite', (s) => s.put(rec)).catch(() => {});
 });
