@@ -27,7 +27,14 @@ const OTHER = [
   [/^fabric|\/fabric/, [], 0.97],
 ];
 
-// path of the .p2m as stored -> { label, roughness, metalness } or null for a plain colour / unknown appearance
+// Textured wood is stored as white (its colour is in SOLIDWORKS' own image), so each species needs a colour here.
+const WOODS = [
+  [/walnut/, '#72472b'], [/mahogany/, '#7a3b26'], [/rosewood/, '#5e2f24'], [/cherry/, '#9c5a34'], [/teak/, '#94643a'],
+  [/oak/, '#b58a57'], [/pine|spruce/, '#d6ae74'], [/ash|beech/, '#cda677'], [/birch|maple/, '#dcbd8e'], [/satinwood/, '#c89a52'],
+];
+export const woodColor = (label) => WOODS.find(([re]) => re.test(label.toLowerCase()))?.[1] || '#b08050';
+
+// path of the .p2m as stored -> { label, roughness, metalness, pattern } or null for a plain colour / unknown appearance
 export function finishOf(path) {
   if (!path) return null;
   const p = path.replace(/\\/g, '/').replace(/^.*\/graphics\/materials\//i, '').replace(/\.p2m$/i, '');
@@ -38,11 +45,11 @@ export function finishOf(path) {
   if (/^metals?\//.test(key)) {
     const name = key.replace(/^metals?\//, '');
     const hit = METAL.find(([re]) => re.test(name));
-    return { label, roughness: hit ? hit[1] : 0.32, metalness: hit?.[2] ?? 0.92 };
+    return { label, roughness: hit ? hit[1] : 0.32, metalness: hit?.[2] ?? 0.92, pattern: /brushed/.test(name) ? 'brushed' : null };
   }
   for (const [folder, kinds, rest, metalness = 0] of OTHER) {
     if (!folder.test(key)) continue;
-    return { label, roughness: kinds.find(([re]) => re.test(key))?.[1] ?? rest, metalness };
+    return { label, roughness: kinds.find(([re]) => re.test(key))?.[1] ?? rest, metalness, pattern: /wood/.test(key) && !/bark|patterned/.test(key) ? 'wood' : null };
   }
   return { label, roughness: 0.52, metalness: 0.05 };
 }

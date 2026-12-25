@@ -1,5 +1,5 @@
 // Offline support for the hosted app. Bump VERSION whenever app files change so phones pick up the update.
-const VERSION = 'facet-v34'; // keep in step with APP_VERSION in app.js
+const VERSION = 'facet-v35'; // keep in step with APP_VERSION in app.js
 // pinned CDN files (the 7.6 MB STEP/IGES reader) get their own cache that survives app updates,
 // so phones don't download them again after every version
 const CDN = 'facet-cdn';
@@ -10,6 +10,7 @@ const SHELL = [
   'viewer.js',
   'swfile.js',
   'finish.js',
+  'pattern.js',
   'export.js',
   'plate.js',
   'formats.js',

@@ -6,7 +6,7 @@
 //   swXmlContents/COMPINSTANCETREE  assembly tree XML (files, instances, 4x4 row-vector transforms, hidden/suppressed)
 //   FaceTessellations/*             assembly-embedded copy of each unique part's display mesh
 import { inflateSync } from 'fflate';
-import { finishOf } from './finish.js';
+import { finishOf, woodColor } from './finish.js';
 
 const td8 = new TextDecoder('utf-8');
 const td16 = new TextDecoder('utf-16le');
@@ -119,7 +119,7 @@ export function decodeDisplayList(u8) {
       }
       b += c;
     }
-    faces.push({ t0, t1: idx.length / 3, v0: vbase, v1: vbase + n });
+    faces.push({ t0, t1: idx.length / 3, v0: vbase, v1: vbase + n, at: i, end: nh + 16 + 12 * n });
     vbase += n;
   }
   if (!idx.length) return null;
@@ -165,8 +165,9 @@ function findColors(u8, from = 0, to = u8.length) {
 // and a little further on the path of the appearance file (.p2m).
 function findLook(u8, from = 0, to = u8.length) {
   const recs = findColors(u8, from, to);
-  if (!recs.length) return null;
-  const { pos, color } = recs[0];
+  return recs.length ? lookAt(u8, recs[0], Math.min(to, recs[1]?.pos ?? Infinity)) : null;
+}
+function lookAt(u8, { pos, color }, to) {
   const look = { color, finish: null, clear: 0 };
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   let p = pos + 14;
@@ -178,9 +179,47 @@ function findLook(u8, from = 0, to = u8.length) {
     const v = [0, 1, 2, 3, 4, 5].map((k) => dv.getFloat64(p + 8 * k, true));
     if (v.every((x) => x >= 0 && x <= 1)) look.clear = v[4];
   }
-  const end = Math.min(to, recs[1]?.pos ?? Infinity, pos + 3000);
+  const end = Math.min(to, pos + 3000);
   look.finish = finishOf(utf16Strings(u8.subarray(p, end)).find((x) => /\.p2m$/i.test(x.s))?.s);
+  if (look.finish?.pattern === 'wood' && parseInt(color.slice(1, 3), 16) + parseInt(color.slice(3, 5), 16) + parseInt(color.slice(5, 7), 16) > 690) look.color = woodColor(look.finish.label);
   return look;
+}
+
+// One look per face (null = the part's own). In a part file a face's record follows its mesh; in an assembly the
+// component's section lists the records in the same order as the faces of its stored mesh, each just before a face id.
+function partFaceLooks(u8, mesh) {
+  const recs = findColors(u8);
+  let r = 0;
+  return mesh.faces.map((f, k) => {
+    const next = mesh.faces[k + 1]?.at ?? u8.length;
+    while (r < recs.length && recs[r].pos < f.end) r++;
+    return r < recs.length && recs[r].pos < next ? lookAt(u8, recs[r], Math.min(next, recs[r + 1]?.pos ?? Infinity)) : null;
+  });
+}
+const lookKey = (l) => `${l.color}|${l.finish?.label || ''}|${l.clear.toFixed(2)}`;
+
+// the look that covers most of the part is the part's look; faces that differ are listed apart: [{ color, finish, clear, faces: [index] }]
+function splitLooks(mesh, base, perFace) {
+  if (!perFace || perFace.length !== mesh.faces.length || !perFace.some(Boolean)) return { look: base, faceLooks: null };
+  const P = mesh.positions, I = mesh.indices;
+  const kinds = new Map();
+  mesh.faces.forEach((f, k) => {
+    const look = perFace[k] || base;
+    if (!look) return;
+    const key = lookKey(look);
+    if (!kinds.has(key)) kinds.set(key, { ...look, faces: [], area: 0 });
+    const g = kinds.get(key);
+    g.faces.push(k);
+    for (let t = f.t0; t < f.t1; t++) {
+      const a = 3 * I[3 * t], b = 3 * I[3 * t + 1], c = 3 * I[3 * t + 2];
+      const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+      const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+      g.area += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    }
+  });
+  const list = [...kinds.values()].sort((a, b) => b.area - a.area);
+  if (!list.length) return { look: base, faceLooks: null };
+  return { look: list[0], faceLooks: list.length > 1 ? list.slice(1) : null };
 }
 
 // MFC-style strings: ff fe ff, length (u8, or ff + u16), UTF-16LE text
@@ -216,7 +255,15 @@ export function readInstanceInfo(c) {
     const end = j + 1 < comps.length ? strs[comps[j + 1]].p : u8.length;
     const key = strs[k].s.split('@')[0];
     if (out.has(key)) return;
-    const look = findLook(u8, start, end);
+    const recs = findColors(u8, start, end);
+    const look = recs.length ? lookAt(u8, recs[0], Math.min(end, recs[1]?.pos ?? Infinity)) : null;
+    const faces = [];
+    for (let q = k + 1, r = 0; q < strs.length && strs[q].p < end; q++) {
+      if (!/IdRep_c/.test(strs[q].s)) continue;
+      let mine = null;
+      for (; r < recs.length && recs[r].pos < strs[q].p; r++) mine = lookAt(u8, recs[r], Math.min(end, recs[r + 1]?.pos ?? Infinity));
+      faces.push(mine);
+    }
     let description = '';
     let config = '';
     for (let q = k + 1; q < strs.length && strs[q].p < end; q++) {
@@ -228,7 +275,7 @@ export function readInstanceInfo(c) {
         break;
       }
     }
-    out.set(key, { look, description });
+    out.set(key, { look, faces, description });
   });
   return out;
 }
@@ -399,7 +446,9 @@ export async function buildModel(entries, progress = () => {}) {
   const partFromFile = (doc) => {
     if (!partCache.has(doc.name)) {
       const mesh = decodeDisplayList(doc.c.get('Contents/DisplayLists'));
-      partCache.set(doc.name, { mesh, props: readProperties(doc.c), material: readMaterial(doc.c), look: readPartLook(doc.c) });
+      const look = readPartLook(doc.c);
+      const faces = mesh ? partFaceLooks(doc.c.get('Contents/DisplayLists'), mesh) : null;
+      partCache.set(doc.name, { mesh, props: readProperties(doc.c), material: readMaterial(doc.c), look, faces });
     }
     return partCache.get(doc.name);
   };
@@ -425,10 +474,10 @@ export async function buildModel(entries, progress = () => {}) {
       if (inst.kind === 'assembly') { items.push({ ...inst, id: inst.path, group: true }); continue; }
       const key = baseName(inst.file).toLowerCase();
       const pf = parts.get(key);
-      let mesh = null, props = [], material = null, source = '', partLook = null;
+      let mesh = null, props = [], material = null, source = '', partLook = null, partFaces = null;
       if (pf) {
         const r = partFromFile(pf);
-        mesh = r.mesh; props = r.props; material = r.material; partLook = r.look; source = 'Part file';
+        mesh = r.mesh; props = r.props; material = r.material; partLook = r.look; partFaces = r.faces; source = 'Part file';
         if (mesh) fromFiles++;
       }
       if (!mesh && embedded.has(inst.partName)) { mesh = embedded.get(inst.partName); source = 'Stored in the assembly'; }
@@ -436,11 +485,12 @@ export async function buildModel(entries, progress = () => {}) {
       // repeat instances carry no record of their own: fall back to the part file, then to instance 1
       const mine = info.get(inst.compKey);
       const first = info.get(`${inst.partName}-1`);
-      const look = mine?.look || partLook || first?.look || null;
+      const { look, faceLooks } = splitLooks(mesh, mine?.look || partLook || first?.look || null,
+        mine?.look ? mine.faces : partLook ? partFaces : first?.faces);
       const desc = mine?.description || first?.description;
       if (!props.length && desc) props = [['Description', desc]];
       qty.set(inst.partName, (qty.get(inst.partName) || 0) + 1);
-      items.push({ ...inst, id: inst.path, geometryKey: pf && source === 'Part file' ? 'file:' + key : 'emb:' + inst.partName, mesh, props, material, swColor: look?.color || null, finish: look?.finish || null, clear: look?.clear || 0, source, fileName: baseName(inst.file) });
+      items.push({ ...inst, id: inst.path, geometryKey: pf && source === 'Part file' ? 'file:' + key : 'emb:' + inst.partName, mesh, props, material, swColor: look?.color || null, finish: look?.finish || null, clear: look?.clear || 0, faceLooks, source, fileName: baseName(inst.file) });
     }
     for (const it of items) if (!it.group) it.qty = qty.get(it.partName);
     if (missing) notes.push(`${missing} component${missing > 1 ? 's' : ''} had no stored shape. Add ${missing > 1 ? 'their' : 'its'} .SLDPRT file${missing > 1 ? 's' : ''} to see ${missing > 1 ? 'them' : 'it'}.`);
@@ -468,6 +518,7 @@ export async function buildModel(entries, progress = () => {}) {
       notes.push(`${d.name} was saved without display data. Open it in SOLIDWORKS, save it, then try again.`);
       continue;
     }
+    const { look, faceLooks } = splitLooks(r.mesh, r.look, r.faces);
     const w = r.mesh.max[0] - r.mesh.min[0];
     const gap = list.length > 1 ? Math.max(w, 0.005) * 0.25 : 0;
     const tx = list.length > 1 ? x - r.mesh.min[0] : 0;
@@ -476,7 +527,7 @@ export async function buildModel(entries, progress = () => {}) {
     items.push({
       kind: 'part', id: name, label: name, path: name, depth: 0, partName: name, fileName: d.name,
       matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1],
-      mesh: r.mesh, props: r.props, material: r.material, swColor: r.look?.color || null, finish: r.look?.finish || null, clear: r.look?.clear || 0, source: 'Part file', geometryKey: 'file:' + d.name.toLowerCase(), qty: 1,
+      mesh: r.mesh, props: r.props, material: r.material, swColor: look?.color || null, finish: look?.finish || null, clear: look?.clear || 0, faceLooks, source: 'Part file', geometryKey: 'file:' + d.name.toLowerCase(), qty: 1,
     });
   }
   const first = list[0];

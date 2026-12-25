@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v34'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v35'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 // inside the App Store app (Capacitor shell, ios/): native share sheet for saving, no service worker
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -232,9 +232,9 @@ const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 
 // finishes (metal, gloss, see-through) go with the file's own colours; "one per part" is always plain
 function syncFinish() {
   const real = pref('facet.finish', 'real') !== 'plain';
-  const has = !!model?.items.some((it) => it.finish || it.clear);
+  const has = !!model?.items.some((it) => it.finish || it.clear || it.faceLooks?.some((l) => l.finish || l.clear));
   const usable = has && colorMode === 'sw';
-  viewer.setFinishes(real && usable);
+  viewer.setFinishes(real && usable, colorMode === 'sw');
   $('finReal').disabled = !usable;
   $('finReal').setAttribute('aria-pressed', String(real && usable));
   $('finPlain').setAttribute('aria-pressed', String(!(real && usable)));
@@ -317,6 +317,7 @@ function renderInfo() {
   for (const [k, val] of extra) rows.push([k, val]);
   if (it.swColor) rows.push(['Color', it.swColor.toUpperCase()]);
   if (it.finish) rows.push(['Finish', it.finish.label]);
+  if (it.faceLooks) rows.push(['Other faces', [...new Set(it.faceLooks.map((l) => l.finish?.label || l.color.toUpperCase()))].slice(0, 4).join(', ')]);
   if (it.clear > 0.01) rows.push(['See-through', `${Math.round(it.clear * 100)}%`]);
   rows.push(['Triangles', it.mesh.triangles.toLocaleString()]);
   rows.push(['Shape from', it.source]);

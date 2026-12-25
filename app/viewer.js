@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { setPattern } from './pattern.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 const VIEWS = {
@@ -129,29 +130,38 @@ export class Viewer {
     const it = this.items.get(id);
     if (!it) return;
     it.baseColor = hex;
-    if (this.look !== 'blueprint') it.material.color.set(hex);
+    this._applyFinish(it);
     this.requestRender();
   }
 
   // on: parts show the finish and see-through amount named in their file; off: one plain look for all
-  setFinishes(on) {
-    if (this.finishes === on) return;
+  // own: faces with their own appearance keep it; off: the whole part takes one colour
+  setFinishes(on, own = true) {
+    if (this.finishes === on && this.ownFaces === own) return;
     this.finishes = on;
+    this.ownFaces = own;
     for (const it of this.items.values()) this._applyFinish(it);
   }
 
   _applyFinish(it) {
-    const m = it.material;
+    it.mats.forEach((m, k) => this._finishMaterial(it, m, k && this.ownFaces !== false ? it.faceLooks[k - 1] : null));
+    this._setLook(it);
+  }
+
+  // face: the look of a group of faces that differ from the rest of the part
+  _finishMaterial(it, m, face) {
     const bp = this.look === 'blueprint';
-    const f = this.finishes && !bp ? it.finish : null;
+    const from = face || it;
+    const f = this.finishes && !bp ? from.finish : null;
+    m.color.set(bp ? 0x2d5d96 : face ? face.color : it.baseColor);
     m.roughness = bp ? 0.8 : f ? f.roughness : 0.52;
     m.metalness = f ? f.metalness : 0.12;
     // metal is all reflection: give it the full-strength surroundings, or it would look nearly black
     const shiny = !!f && (f.metalness > 0.4 || f.roughness < 0.2);
     m.envMap = shiny ? this.scene.environment : null;
     m.envMapIntensity = shiny && f.metalness > 0.4 ? 1.15 : 0.45; // more than this turns glass into a white glare, less greys pale clear parts
-    it.opacity = this.finishes && !bp ? Math.max(0.15, 1 - it.clear) : 1;
-    this._setLook(it);
+    setPattern(m, f?.pattern, it.mesh.geometry, it.seed);
+    m.userData.opacity = this.finishes && !bp ? Math.max(0.15, 1 - from.clear) : 1;
   }
 
   // ---------- background: measured grid floor + soft shadow ----------
@@ -288,10 +298,7 @@ export class Viewer {
     this.gridUniforms.uOpacity.value = bp ? 0.55 : 0.5;
     this.edgeMat.color.set(bp ? 0xffffff : this.edgeColor || 0x1b242d);
     this.edgeMat.opacity = bp ? 0.85 : 0.55;
-    for (const it of this.items.values()) {
-      it.material.color.set(bp ? 0x2d5d96 : it.baseColor);
-      this._applyFinish(it);
-    }
+    for (const it of this.items.values()) this._applyFinish(it);
     this.gridSpacing = 0;
     this._shadowDirty();
   }
@@ -465,7 +472,7 @@ export class Viewer {
     this.endMove();
     this.clearMeasure();
     this.setSection(null);
-    for (const it of this.items.values()) it.material.dispose();
+    for (const it of this.items.values()) it.mats.forEach((m) => m.dispose());
     const geos = new Set();
     this.root.traverse((o) => { if (o.geometry) geos.add(o.geometry); });
     geos.forEach((g) => g.dispose());
@@ -497,7 +504,26 @@ export class Viewer {
         color: new THREE.Color(it.color), metalness: 0.12, roughness: 0.52, side: THREE.DoubleSide,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clipShadows: true,
       });
-      const mesh = new THREE.Mesh(g.geometry, material);
+      const mats = [material];
+      let geometry = g.geometry;
+      if (it.faceLooks) {
+        // same mesh data, split into draw groups so faces with their own appearance get their own material
+        const kind = new Uint8Array(it.mesh.faces.length);
+        it.faceLooks.forEach((l, k) => { l.faces.forEach((f) => { kind[f] = k + 1; }); mats.push(material.clone()); });
+        geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', g.geometry.attributes.position);
+        geometry.setAttribute('normal', g.geometry.attributes.normal);
+        geometry.setIndex(g.geometry.index);
+        geometry.boundingBox = g.geometry.boundingBox.clone();
+        geometry.boundingSphere = g.geometry.boundingSphere.clone();
+        let run = null;
+        it.mesh.faces.forEach((f, k) => {
+          if (run && run.kind === kind[k]) run.t1 = f.t1;
+          else { if (run) geometry.addGroup(run.t0 * 3, (run.t1 - run.t0) * 3, run.kind); run = { kind: kind[k], t0: f.t0, t1: f.t1 }; }
+        });
+        geometry.addGroup(run.t0 * 3, (run.t1 - run.t0) * 3, run.kind);
+      }
+      const mesh = new THREE.Mesh(geometry, mats.length > 1 ? mats : material);
       mesh.castShadow = true;
       const a = it.matrix;
       mesh.matrixAutoUpdate = false;
@@ -512,7 +538,7 @@ export class Viewer {
         mesh.add(edges);
       }
       this.root.add(mesh);
-      this.items.set(it.id, { mesh, edges, material, baseColor: it.color, finish: it.finish || null, clear: it.clear || 0, opacity: 1, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), origBase: mesh.matrix.clone(), dir: new THREE.Vector3() });
+      this.items.set(it.id, { mesh, edges, material, mats, faceLooks: it.faceLooks || null, baseColor: it.color, finish: it.finish || null, clear: it.clear || 0, seed: this.items.size + 1, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), origBase: mesh.matrix.clone(), dir: new THREE.Vector3() });
     }
     for (const it of this.items.values()) this._applyFinish(it);
     this.root.updateMatrixWorld(true);
@@ -547,19 +573,20 @@ export class Viewer {
   }
 
   _setLook(it) {
-    const m = it.material;
-    m.emissive.copy(it.selected ? this.selectColor : new THREE.Color(0));
-    m.emissiveIntensity = it.selected ? 0.38 : 0;
-    const clear = it.opacity < 0.99;
-    m.transparent = it.ghost || clear;
-    m.opacity = it.ghost ? 0.16 : it.opacity;
-    m.depthWrite = !m.transparent;
-    m.needsUpdate = true;
+    for (const m of it.mats) {
+      const opacity = m.userData.opacity ?? 1;
+      m.emissive.copy(it.selected ? this.selectColor : new THREE.Color(0));
+      m.emissiveIntensity = it.selected ? 0.38 : 0;
+      m.transparent = it.ghost || opacity < 0.99;
+      m.opacity = it.ghost ? 0.16 : opacity;
+      m.depthWrite = !m.transparent;
+      m.needsUpdate = true;
+    }
     if (it.edges) { it.edges.visible = !it.ghost && this.edgesOn !== false; it.edges.renderOrder = it.selected ? 20 : 0; }
     if (it.cap) it.cap.visible = !it.ghost;
     it.mesh.visible = !it.hidden;
     it.mesh.renderOrder = it.ghost ? 2 : it.selected ? 20 : 0;
-    it.mesh.castShadow = !it.ghost && it.opacity > 0.6;
+    it.mesh.castShadow = !it.ghost && (it.material.userData.opacity ?? 1) > 0.6;
     this._shadowDirty();
   }
 
@@ -672,9 +699,7 @@ export class Viewer {
       if (!this.section) return;
       this.section = null;
       for (const it of this.items.values()) {
-        it.material.clippingPlanes = null;
-        it.material.side = THREE.DoubleSide;
-        it.material.needsUpdate = true;
+        for (const m of it.mats) { m.clippingPlanes = null; m.side = THREE.DoubleSide; m.needsUpdate = true; }
         if (it.cap) { it.mesh.remove(it.cap); it.cap = null; }
       }
       this.edgeMat.clippingPlanes = null;
@@ -695,9 +720,7 @@ export class Viewer {
     this.plane.set(n, -n.getComponent(ax) * pos);
     if (first) {
       for (const it of this.items.values()) {
-        it.material.clippingPlanes = [this.plane];
-        it.material.side = THREE.FrontSide;
-        it.material.needsUpdate = true;
+        for (const m of it.mats) { m.clippingPlanes = [this.plane]; m.side = THREE.FrontSide; m.needsUpdate = true; }
         it.cap = new THREE.Mesh(it.mesh.geometry, this.capMat);
         it.cap.raycast = () => {};
         it.cap.visible = !it.ghost;
