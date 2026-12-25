@@ -242,6 +242,12 @@ export function readPartLook(c) {
   return dl ? findLook(dl) : null;
 }
 
+// face records follow an int32 -1; the first record of its kind in a file has its class name spelled out in between
+function isFaceRecord(u8, pos) {
+  const p = u8[pos] === 0x5f && u8[pos + 1] === 0x63 ? pos - 24 : pos;
+  return p >= 4 && (u8[p - 4] & u8[p - 3] & u8[p - 2] & u8[p - 1]) === 0xff;
+}
+
 // Per component instance ("Part-1"), from the assembly's own display data: appearance (colour, finish) and description.
 export function readInstanceInfo(c) {
   const out = new Map();
@@ -256,14 +262,20 @@ export function readInstanceInfo(c) {
     const key = strs[k].s.split('@')[0];
     if (out.has(key)) return;
     const recs = findColors(u8, start, end);
-    const look = recs.length ? lookAt(u8, recs[0], Math.min(end, recs[1]?.pos ?? Infinity)) : null;
     const faces = [];
+    let lastFace = -1;
     for (let q = k + 1, r = 0; q < strs.length && strs[q].p < end; q++) {
       if (!/IdRep_c/.test(strs[q].s)) continue;
       let mine = null;
       for (; r < recs.length && recs[r].pos < strs[q].p; r++) mine = lookAt(u8, recs[r], Math.min(end, recs[r + 1]?.pos ?? Infinity));
       faces.push(mine);
+      lastFace = strs[q].p;
     }
+    // a colour given to the whole component in the assembly comes first and wins over its faces;
+    // otherwise records before a face id belong to that face, and the part's own comes after the last face
+    const whole = recs.length && !isFaceRecord(u8, recs[0].pos);
+    const own = whole ? 0 : Math.max(0, recs.findIndex((x) => x.pos > lastFace));
+    const look = recs.length ? lookAt(u8, recs[own], Math.min(end, recs[own + 1]?.pos ?? Infinity)) : null;
     let description = '';
     let config = '';
     for (let q = k + 1; q < strs.length && strs[q].p < end; q++) {
@@ -275,7 +287,7 @@ export function readInstanceInfo(c) {
         break;
       }
     }
-    out.set(key, { look, faces, description });
+    out.set(key, { look, faces: whole ? null : faces, description });
   });
   return out;
 }
