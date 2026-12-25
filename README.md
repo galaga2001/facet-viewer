@@ -101,12 +101,12 @@ Not verified on a real Duo yet; Safari's fold support is unknown.
 - `FaceTessellations/Directory` + `FaceTessellations/000-000-00n`: the assembly's own copy of each unique part's mesh, same block format. Directory entries = component name `Part-1@Asm`, 8-byte id, chunk name (empty for repeat instances). Record starts 4 bytes before the id in the chunk. This is why an `.SLDASM` opens alone.
 - `docProps/custom.xml` custom properties, `swXmlContents/MATERIALTREE` material + swatch colour, `PreviewPNG` thumbnail.
 - Each DisplayLists block is one B-rep face (its id string, e.g. `moShellSurfIdRep_c,75,...`, sits just before it).
-- Appearance colour: a visual-properties record = class tag (inline `moVisualProperties_c`, or a `0x80nn` class reference) + `R G B 00` + `00000000` + (`c0c0c000`|`00000000`) + an `ff fe ff` string. In a part, the first record in DisplayLists is the part colour.
+- Appearance colour: a visual-properties record = class tag (inline `moVisualProperties_c`, or a `0x80nn` class reference) + `R G B 00` + `00000000` + (`c0c0c000`|`00000000`) + an `ff fe ff` string. In a part, the first record in DisplayLists is the part colour. That string and the next one (texture, SW material) are followed by six float64: ambient, diffuse, specular, shininess, **transparency**, emission; then, ~400 bytes on, the appearance file path (`...\\graphics\\materials\\metal\\aluminum\\satin finish aluminum.p2m`; plain colours are `color.p2m`). Assemblies hold the same record per instance. `app/finish.js` maps the path to roughness/metalness; no SOLIDWORKS images are shipped.
 - Assembly `Contents/DisplayLists` has a section per instance starting with the UTF-16 name `Part-1@Asm`, then config, file path, the part's Description, then its colour record (repeat instances have no record; use instance 1 / the part file).
 
 ## Known gaps
 - Files saved without display data (3 of 440 here: downloaded hardware + 1591C lid) can't show; the app says to re-save them.
-- Pre-2015 files (OLE container) not supported yet. Face-level appearance overrides and textures not read (one colour per part). Only the active configuration. Sub-assembly transforms composed parent×child but untested (no nested assemblies in this drive).
+- Pre-2015 files (OLE container) not supported yet. Face-level appearance overrides and texture images not read (one colour + finish per part). Only the active configuration. Sub-assembly transforms composed parent×child but untested (no nested assemblies in this drive).
 - Measurements use the display mesh, not exact B-rep.
 
 ## Before selling

@@ -6,6 +6,7 @@
 //   swXmlContents/COMPINSTANCETREE  assembly tree XML (files, instances, 4x4 row-vector transforms, hidden/suppressed)
 //   FaceTessellations/*             assembly-embedded copy of each unique part's display mesh
 import { inflateSync } from 'fflate';
+import { finishOf } from './finish.js';
 
 const td8 = new TextDecoder('utf-8');
 const td16 = new TextDecoder('utf-16le');
@@ -159,6 +160,29 @@ function findColors(u8, from = 0, to = u8.length) {
   return out;
 }
 
+// The first record in a range, with the finish that goes with its colour. After the colour come two strings
+// (texture, SOLIDWORKS material), then six float64: ambient, diffuse, specular, shininess, transparency, emission,
+// and a little further on the path of the appearance file (.p2m).
+function findLook(u8, from = 0, to = u8.length) {
+  const recs = findColors(u8, from, to);
+  if (!recs.length) return null;
+  const { pos, color } = recs[0];
+  const look = { color, finish: null, clear: 0 };
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  let p = pos + 14;
+  for (let k = 0; k < 2; k++) {
+    if (u8[p] !== 0xff || u8[p + 1] !== 0xfe || u8[p + 2] !== 0xff || u8[p + 3] === 0xff) return look;
+    p += 4 + 2 * u8[p + 3];
+  }
+  if (p + 48 <= u8.length) {
+    const v = [0, 1, 2, 3, 4, 5].map((k) => dv.getFloat64(p + 8 * k, true));
+    if (v.every((x) => x >= 0 && x <= 1)) look.clear = v[4];
+  }
+  const end = Math.min(to, recs[1]?.pos ?? Infinity, pos + 3000);
+  look.finish = finishOf(utf16Strings(u8.subarray(p, end)).find((x) => /\.p2m$/i.test(x.s))?.s);
+  return look;
+}
+
 // MFC-style strings: ff fe ff, length (u8, or ff + u16), UTF-16LE text
 function utf16Strings(u8) {
   const out = [];
@@ -174,12 +198,12 @@ function utf16Strings(u8) {
   return out;
 }
 
-export function readPartColor(c) {
+export function readPartLook(c) {
   const dl = c.get('Contents/DisplayLists');
-  return dl ? findColors(dl)[0]?.color || null : null;
+  return dl ? findLook(dl) : null;
 }
 
-// Per component instance ("Part-1"), from the assembly's own display data: appearance colour and description.
+// Per component instance ("Part-1"), from the assembly's own display data: appearance (colour, finish) and description.
 export function readInstanceInfo(c) {
   const out = new Map();
   const u8 = c.get('Contents/DisplayLists');
@@ -192,7 +216,7 @@ export function readInstanceInfo(c) {
     const end = j + 1 < comps.length ? strs[comps[j + 1]].p : u8.length;
     const key = strs[k].s.split('@')[0];
     if (out.has(key)) return;
-    const color = findColors(u8, start, end)[0]?.color || null;
+    const look = findLook(u8, start, end);
     let description = '';
     let config = '';
     for (let q = k + 1; q < strs.length && strs[q].p < end; q++) {
@@ -204,7 +228,7 @@ export function readInstanceInfo(c) {
         break;
       }
     }
-    out.set(key, { color, description });
+    out.set(key, { look, description });
   });
   return out;
 }
@@ -375,7 +399,7 @@ export async function buildModel(entries, progress = () => {}) {
   const partFromFile = (doc) => {
     if (!partCache.has(doc.name)) {
       const mesh = decodeDisplayList(doc.c.get('Contents/DisplayLists'));
-      partCache.set(doc.name, { mesh, props: readProperties(doc.c), material: readMaterial(doc.c), color: readPartColor(doc.c) });
+      partCache.set(doc.name, { mesh, props: readProperties(doc.c), material: readMaterial(doc.c), look: readPartLook(doc.c) });
     }
     return partCache.get(doc.name);
   };
@@ -401,10 +425,10 @@ export async function buildModel(entries, progress = () => {}) {
       if (inst.kind === 'assembly') { items.push({ ...inst, id: inst.path, group: true }); continue; }
       const key = baseName(inst.file).toLowerCase();
       const pf = parts.get(key);
-      let mesh = null, props = [], material = null, source = '', partColor = null;
+      let mesh = null, props = [], material = null, source = '', partLook = null;
       if (pf) {
         const r = partFromFile(pf);
-        mesh = r.mesh; props = r.props; material = r.material; partColor = r.color; source = 'Part file';
+        mesh = r.mesh; props = r.props; material = r.material; partLook = r.look; source = 'Part file';
         if (mesh) fromFiles++;
       }
       if (!mesh && embedded.has(inst.partName)) { mesh = embedded.get(inst.partName); source = 'Stored in the assembly'; }
@@ -412,11 +436,11 @@ export async function buildModel(entries, progress = () => {}) {
       // repeat instances carry no record of their own: fall back to the part file, then to instance 1
       const mine = info.get(inst.compKey);
       const first = info.get(`${inst.partName}-1`);
-      const swColor = mine?.color || partColor || first?.color || null;
+      const look = mine?.look || partLook || first?.look || null;
       const desc = mine?.description || first?.description;
       if (!props.length && desc) props = [['Description', desc]];
       qty.set(inst.partName, (qty.get(inst.partName) || 0) + 1);
-      items.push({ ...inst, id: inst.path, geometryKey: pf && source === 'Part file' ? 'file:' + key : 'emb:' + inst.partName, mesh, props, material, swColor, source, fileName: baseName(inst.file) });
+      items.push({ ...inst, id: inst.path, geometryKey: pf && source === 'Part file' ? 'file:' + key : 'emb:' + inst.partName, mesh, props, material, swColor: look?.color || null, finish: look?.finish || null, clear: look?.clear || 0, source, fileName: baseName(inst.file) });
     }
     for (const it of items) if (!it.group) it.qty = qty.get(it.partName);
     if (missing) notes.push(`${missing} component${missing > 1 ? 's' : ''} had no stored shape. Add ${missing > 1 ? 'their' : 'its'} .SLDPRT file${missing > 1 ? 's' : ''} to see ${missing > 1 ? 'them' : 'it'}.`);
@@ -452,7 +476,7 @@ export async function buildModel(entries, progress = () => {}) {
     items.push({
       kind: 'part', id: name, label: name, path: name, depth: 0, partName: name, fileName: d.name,
       matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, tx, 0, 0, 1],
-      mesh: r.mesh, props: r.props, material: r.material, swColor: r.color, source: 'Part file', geometryKey: 'file:' + d.name.toLowerCase(), qty: 1,
+      mesh: r.mesh, props: r.props, material: r.material, swColor: r.look?.color || null, finish: r.look?.finish || null, clear: r.look?.clear || 0, source: 'Part file', geometryKey: 'file:' + d.name.toLowerCase(), qty: 1,
     });
   }
   const first = list[0];

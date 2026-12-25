@@ -7,7 +7,7 @@ import { PlateEditor } from './plate.js';
 import { buildOtherModel, isOtherName } from './formats.js';
 
 const $ = (id) => document.getElementById(id);
-const APP_VERSION = 'v33'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
+const APP_VERSION = 'v34'; // keep in step with VERSION in sw.js (shown on the Recent sheet)
 // inside the App Store app (Capacitor shell, ios/): native share sheet for saving, no service worker
 const NATIVE = !!window.Capacitor?.isNativePlatform?.();
 const PALETTE = ['#9aa9b8', '#c8b596', '#8fb4a2', '#b7a2c6', '#d29d89', '#a6c0da', '#c6c18c', '#9cc3c1', '#c9a2ae', '#aeb99d', '#d0b27c', '#8ea4c8'];
@@ -165,6 +165,7 @@ function show(m, { sample = false, parent = null } = {}) {
   colorMode = hasSw ? 'sw' : 'part';
   for (const it of m.items) if (!it.group) it.color = shownColor(it);
   syncColorButtons(hasSw);
+  syncFinish();
   byId.clear();
   m.items.forEach((it) => byId.set(it.id, it));
   const drawn = m.items.filter((it) => !it.group);
@@ -214,6 +215,7 @@ function applyColors() {
     it.color = shownColor(it);
     viewer.setColor(it.id, it.color);
   }
+  syncFinish();
   renderTree();
   if (!$('bomSheet').hidden) renderBom();
 }
@@ -227,6 +229,18 @@ $('colPart').onclick = () => { if (!model) return; colorMode = 'part'; syncColor
 // backdrop (grid floor / plain / blueprint) and origin planes, remembered on this device
 const pref = (k, fb) => { try { return localStorage.getItem(k) ?? fb; } catch (e) { return fb; } };
 const savePref = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+// finishes (metal, gloss, see-through) go with the file's own colours; "one per part" is always plain
+function syncFinish() {
+  const real = pref('facet.finish', 'real') !== 'plain';
+  const has = !!model?.items.some((it) => it.finish || it.clear);
+  const usable = has && colorMode === 'sw';
+  viewer.setFinishes(real && usable);
+  $('finReal').disabled = !usable;
+  $('finReal').setAttribute('aria-pressed', String(real && usable));
+  $('finPlain').setAttribute('aria-pressed', String(!(real && usable)));
+}
+$('finReal').onclick = () => { savePref('facet.finish', 'real'); syncFinish(); };
+$('finPlain').onclick = () => { savePref('facet.finish', 'plain'); syncFinish(); };
 function setLook(look) {
   viewer.setLook(look);
   document.documentElement.dataset.look = look;
@@ -302,6 +316,8 @@ function renderInfo() {
   if (model.kind === 'assembly') rows.push(['Qty here', String(it.qty || 1)]);
   for (const [k, val] of extra) rows.push([k, val]);
   if (it.swColor) rows.push(['Color', it.swColor.toUpperCase()]);
+  if (it.finish) rows.push(['Finish', it.finish.label]);
+  if (it.clear > 0.01) rows.push(['See-through', `${Math.round(it.clear * 100)}%`]);
   rows.push(['Triangles', it.mesh.triangles.toLocaleString()]);
   rows.push(['Shape from', it.source]);
   $('infoSummary').textContent = partNo ? `${partNo} · ${size.join(' × ')} ${unit}` : `${size.join(' × ')} ${unit}`;

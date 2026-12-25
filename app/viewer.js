@@ -133,6 +133,27 @@ export class Viewer {
     this.requestRender();
   }
 
+  // on: parts show the finish and see-through amount named in their file; off: one plain look for all
+  setFinishes(on) {
+    if (this.finishes === on) return;
+    this.finishes = on;
+    for (const it of this.items.values()) this._applyFinish(it);
+  }
+
+  _applyFinish(it) {
+    const m = it.material;
+    const bp = this.look === 'blueprint';
+    const f = this.finishes && !bp ? it.finish : null;
+    m.roughness = bp ? 0.8 : f ? f.roughness : 0.52;
+    m.metalness = f ? f.metalness : 0.12;
+    // metal is all reflection: give it the full-strength surroundings, or it would look nearly black
+    const shiny = !!f && (f.metalness > 0.4 || f.roughness < 0.2);
+    m.envMap = shiny ? this.scene.environment : null;
+    m.envMapIntensity = shiny && f.metalness > 0.4 ? 1.15 : 0.45; // more than this turns glass into a white glare, less greys pale clear parts
+    it.opacity = this.finishes && !bp ? Math.max(0.15, 1 - it.clear) : 1;
+    this._setLook(it);
+  }
+
   // ---------- background: measured grid floor + soft shadow ----------
   _makeFloor(accent) {
     const r = this.renderer;
@@ -269,7 +290,7 @@ export class Viewer {
     this.edgeMat.opacity = bp ? 0.85 : 0.55;
     for (const it of this.items.values()) {
       it.material.color.set(bp ? 0x2d5d96 : it.baseColor);
-      it.material.roughness = bp ? 0.8 : 0.52;
+      this._applyFinish(it);
     }
     this.gridSpacing = 0;
     this._shadowDirty();
@@ -491,8 +512,9 @@ export class Viewer {
         mesh.add(edges);
       }
       this.root.add(mesh);
-      this.items.set(it.id, { mesh, edges, material, baseColor: it.color, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), origBase: mesh.matrix.clone(), dir: new THREE.Vector3() });
+      this.items.set(it.id, { mesh, edges, material, baseColor: it.color, finish: it.finish || null, clear: it.clear || 0, opacity: 1, hidden: false, ghost: false, selected: false, base: mesh.matrix.clone(), origBase: mesh.matrix.clone(), dir: new THREE.Vector3() });
     }
+    for (const it of this.items.values()) this._applyFinish(it);
     this.root.updateMatrixWorld(true);
     const box = this.box();
     const center = box.getCenter(new THREE.Vector3());
@@ -528,15 +550,16 @@ export class Viewer {
     const m = it.material;
     m.emissive.copy(it.selected ? this.selectColor : new THREE.Color(0));
     m.emissiveIntensity = it.selected ? 0.38 : 0;
-    m.transparent = it.ghost;
-    m.opacity = it.ghost ? 0.16 : 1;
-    m.depthWrite = !it.ghost;
+    const clear = it.opacity < 0.99;
+    m.transparent = it.ghost || clear;
+    m.opacity = it.ghost ? 0.16 : it.opacity;
+    m.depthWrite = !m.transparent;
     m.needsUpdate = true;
     if (it.edges) { it.edges.visible = !it.ghost && this.edgesOn !== false; it.edges.renderOrder = it.selected ? 20 : 0; }
     if (it.cap) it.cap.visible = !it.ghost;
     it.mesh.visible = !it.hidden;
     it.mesh.renderOrder = it.ghost ? 2 : it.selected ? 20 : 0;
-    it.mesh.castShadow = !it.ghost;
+    it.mesh.castShadow = !it.ghost && it.opacity > 0.6;
     this._shadowDirty();
   }
 
